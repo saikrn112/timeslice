@@ -2,6 +2,8 @@
 
 **A time tracker for fast, restless, multitasking brains.**
 
+**[See it live — the product page and interactive demo →](https://saikrn112.github.io/timeslice/)**
+
 If you bounce between things all day — the way a lot of ADHD folks do — you're great at *doing*
 the work but terrible at *seeing where the hours went*. Most time trackers make that worse: they
 demand you stop, find a window, click into a form, pick a project. By then you've lost the thread.
@@ -22,6 +24,9 @@ nudges you; close the laptop and it pauses on sleep; wander off mid-task and a q
 back. Local-first, offline, no account, no server — just your time, on your Mac.
 
 ## See it
+
+The [product page](https://saikrn112.github.io/timeslice/) walks through one full day with the real app,
+and has a working demo you can try in the browser.
 
 **Switch tasks with the revolver** — hold **Fn + ⌘ + ⇧**, tap `\`/`]` to cycle, release to
 switch; start/stop with a tap. Works over whatever app you're in:
