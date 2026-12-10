@@ -1350,6 +1350,20 @@ func testWindowSummary() {
 
 // MARK: - Nudge policy (still-working / still-paused prompts)
 
+func testCheckpointAnsweredByResume() {
+    print("\nResuming answers the checkpoint:")
+    let earlier = date(2026, 12, 9, 10, 0), now = date(2026, 12, 9, 10, 31)
+    check(NudgePolicy.checkpointAnsweredAt(previous: earlier, promptPending: true, isRunning: true, now: now) == now,
+          "resuming by hotkey while asked counts as Keep going")
+    check(NudgePolicy.checkpointAnsweredAt(previous: earlier, promptPending: true, isRunning: false, now: now) == earlier,
+          "still paused: not answered yet")
+    check(NudgePolicy.checkpointAnsweredAt(previous: earlier, promptPending: false, isRunning: true, now: now) == earlier,
+          "an ordinary switch with no prompt up changes nothing")
+    // The loop this prevents: floored at the answer, the next check-in is a full threshold away.
+    let floor = NudgePolicy.checkpointAnsweredAt(previous: nil, promptPending: true, isRunning: true, now: now)!
+    check(NudgePolicy.delay(since: floor, threshold: 1800, now: now) == 1800, "next prompt in 30m, not at once")
+}
+
 func testNudgePolicy() {
     print("NudgePolicy:")
 
@@ -7292,6 +7306,7 @@ do {
     testPrimaryOwner()
     testHeavyOverlap()
     testLiveElsewhere()
+    testCheckpointAnsweredByResume()
 } catch {
     print("  ✘ threw: \(error)")
     failures += 1

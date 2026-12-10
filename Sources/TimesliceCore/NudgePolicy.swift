@@ -66,6 +66,18 @@ public enum NudgePolicy {
 
     /// Seconds until a nudge should fire for something that started at `since`, never negative
     /// (a threshold already passed fires on the next tick rather than never).
+    /// When the "still working?" question was last answered, after the timer state changed.
+    ///
+    /// Starting the timer again by ANY route answers a pending prompt — the switcher hotkey, the menu,
+    /// the play button — not only its "Keep going" button. The work clock is floored at this moment, and
+    /// the checkpoint's own pause is short enough to be bridged, so leaving it unanswered made the clock
+    /// measure from the session's original start: already past the threshold, the checkpoint fired again
+    /// at once, paused, and re-prompted — on every resume, until the button itself was pressed.
+    public static func checkpointAnsweredAt(previous: Date?, promptPending: Bool, isRunning: Bool,
+                                            now: Date = Date()) -> Date? {
+        promptPending && isRunning ? now : previous
+    }
+
     public static func delay(since: Date, threshold: TimeInterval, now: Date = Date()) -> TimeInterval {
         max(1, since.addingTimeInterval(threshold).timeIntervalSince(now))
     }

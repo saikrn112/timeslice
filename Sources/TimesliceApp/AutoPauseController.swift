@@ -246,6 +246,15 @@ final class AutoPauseController: ObservableObject {
         if suppressRearm { suppressRearm = false; return }
 
         checkpointTimer?.invalidate(); checkpointTimer = nil
+        // Resumed some other way while the prompt was up — that IS the answer. See
+        // `NudgePolicy.checkpointAnsweredAt`; without it the re-arm below fires immediately.
+        let answered = NudgePolicy.checkpointAnsweredAt(previous: checkpointAnsweredAt,
+                                                        promptPending: awaitingResponse,
+                                                        isRunning: engine.isRunning)
+        if answered != checkpointAnsweredAt {
+            checkpointAnsweredAt = answered
+            breakSnoozedAt = answered     // and, as with the button, it declines a break too
+        }
         // Re-arming means the situation reset (task switched/paused/kept going) — clear any nag.
         nagTimer?.invalidate(); nagTimer = nil
         awaitingResponse = false
