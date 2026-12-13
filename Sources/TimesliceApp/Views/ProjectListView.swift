@@ -773,6 +773,32 @@ struct ProjectListView: View {
             Text(project.name)
                 .strikethrough(project.finished, color: .secondary)
                 .foregroundStyle(.secondary)
+
+            // Which project it belonged to, and any tag of its own.
+            //
+            // The archived list is ONE flat list — it is not grouped under the section headers
+            // above, and in Recent it has no headers to sit under either — so a row that omits
+            // these is the only place in the app where you cannot tell what a task was part of.
+            // 110 of 130 archived tasks here are in a real project, and "unarchive this one"
+            // is hard to answer for a bare name. Shown dimmer than on an active row: this is
+            // context for a decision, not a live label.
+            if let group = appState.shortGroupName(forTaskID: project.id) {
+                Text(group)
+                    .font(.system(size: 9))
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(Capsule().fill(Color.secondary.opacity(0.12)))
+            }
+            if let tags = appState.ownTagsByTask[project.id] {
+                ForEach(tags) { tag in
+                    Text(tag.name)
+                        .font(.system(size: 9))
+                        .foregroundStyle(Color(hex: tag.colorHex).opacity(0.7))
+                        .padding(.horizontal, 4).padding(.vertical, 1)
+                        .background(Capsule().fill(Color(hex: tag.colorHex).opacity(0.1)))
+                }
+            }
+
             Spacer()
             Text(Format.compact(total.seconds))
                 .font(.system(.body, design: .monospaced))
