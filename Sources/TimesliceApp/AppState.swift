@@ -180,6 +180,9 @@ final class AppState: ObservableObject {
         projects = (try? store.listProjects(includeArchived: false)) ?? []
         allProjectsCache = (try? store.listProjects(includeArchived: true)) ?? []
         taskProjects = (try? store.listTaskProjects()) ?? []
+        // Shades are derived from both lists above — a task moved between projects, or a sibling
+        // archived, changes them — so the memo dies with the data it was derived from.
+        displayColorCache.removeAll(keepingCapacity: true)
         reloadTags()
         recomputeDormancy()
         recomputeTotals()
@@ -450,8 +453,23 @@ final class AppState: ObservableObject {
     /// that adjacent blocks from two tasks in the same project don't merge into an indistinguishable
     /// band on the timeline.
     func displayColorHex(for task: Project) -> String {
-        Palette.displayColorHex(for: task, groups: taskProjects, allTasks: allProjectsCache)
+        // Memoised, because this is called once PER ROW PER RENDER and the derivation is not cheap:
+        // `Palette.shadeIndex` filters all ~208 tasks, sorts the survivors and linear-searches them,
+        // then the shade goes hex -> HSV -> hex. In All Time that ran ~78 times per frame — the work
+        // SwiftUI does while a scroll is in flight, which is what made it jagged. The inputs only
+        // change on `reload()`, so computing it per frame bought nothing.
+        if let cached = displayColorCache[task.id] { return cached }
+        let hex = Palette.displayColorHex(for: task, groups: taskProjects, allTasks: allProjectsCache)
+        displayColorCache[task.id] = hex
+        return hex
     }
+
+    /// Task id → display colour, rebuilt on `reload()`.
+    ///
+    /// Not `@Published`: it is derived from `allProjectsCache` and `taskProjects`, both of which are,
+    /// so the views that read it are already invalidated when it changes. Publishing it too would
+    /// emit a second change for the same reload.
+    private var displayColorCache: [Int64: String] = [:]
 
     /// All tasks incl. archived — shades must stay stable even when a sibling is archived, so this
     /// can't just use the visible list. Refreshed in `reload()`.
