@@ -122,6 +122,7 @@ Environment hooks, all optional:
 | `SCROLL=bottom`, `HOVER="x,y"` | Scroll the page; hover a point so a tooltip is captured |
 | `SETTINGS=1`, `ALLOC=1`, `CUSTOM=<name>` | Open the settings popover / allocations sheet / custom editor |
 | `PALETTE=1`, `PALETTE_Q="name /proj"` | Open the task palette, pre-filled |
+| `ARCHIVED=1` (with `SCOPE=all`) | Expand the Archived list and scroll to it |
 | `SYNC_WARN=1\|hotkeys` | Force the gear badge's sync or hotkey message |
 | `MICROPAUSE=<s>`, `WAKING=<h>`, `DORMANT=<d>`, `SCOPE=all` | Render with a different threshold |
 | `BREAK=<s>`, `FORCE_BREAK=1` | Make the break reminder due quickly, or show it at once |

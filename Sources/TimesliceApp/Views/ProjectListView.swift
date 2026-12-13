@@ -17,7 +17,10 @@ struct ProjectListView: View {
     @State private var newTaskName: String = ""
     @State private var editingID: Int64?
     @State private var editingName: String = ""
-    @State private var showArchived: Bool = false
+    /// `ARCHIVED=1 scripts/shot.sh projects` (with SCOPE=all) opens Archived and scrolls to it. It is
+    /// collapsed by default and below a long list, so a capture can't reach it any other way.
+    @State private var showArchived: Bool =
+        ProcessInfo.processInfo.environment["TIMESLICE_SHOW_ARCHIVED"] == "1"
     @State private var pendingDelete: Project?
     @State private var pendingReset: Project?
     /// Task awaiting a "New project…" name from the prompt sheet. When `selecting` is on this
@@ -234,9 +237,18 @@ struct ProjectListView: View {
                 // Today needs more thought).
                 if appState.scope == .allTime && !appState.archivedTotals.isEmpty {
                     archivedSection
+                        .id("archived")
                 }
             }
             .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 12)
+        }
+        // On the ScrollView, not the section: the list is lazy, so the archived section's own
+        // onAppear never fires while it is off screen — which is the only reason to scroll to it.
+        .onAppear {
+            guard ProcessInfo.processInfo.environment["TIMESLICE_SHOW_ARCHIVED"] == "1" else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                proxy.scrollTo("archived", anchor: .top)
+            }
         }
         // Pinned to the VIEWPORT, not the content: hovering a dragged card here scrolls, so
         // off-screen projects are reachable. SwiftUI's ScrollView has no built-in auto-scroll.
@@ -275,9 +287,16 @@ struct ProjectListView: View {
                 return a.project.id < b.project.id
             }
         }
+        // Projects every one of whose tasks is archived. Archiving the last task is how a project is
+        // retired, so it leaves the active list in EVERY scope and lives on under Archived — rather
+        // than lingering in All Time as an empty "Drag tasks here" header for something you're done
+        // with. Kept distinct from a project that is empty because nothing has been added yet: that
+        // one must stay visible, or there'd be nowhere to drop its first task.
+        let retired = appState.retiredGroupIDs
         var sections: [GroupSection] = appState.taskProjects.compactMap { group in
             let mine = inGroupOrder(totals.filter { $0.project.taskProjectID == group.id })
-            if appState.scope == .today, mine.isEmpty, group.id != justCreatedProjectID {
+            if mine.isEmpty, group.id != justCreatedProjectID,
+               appState.scope == .today || retired.contains(group.id) {
                 return nil
             }
             return GroupSection(id: group.id, name: group.name, colorHex: group.colorHex,
@@ -740,11 +759,64 @@ struct ProjectListView: View {
             .padding(.horizontal, 4)
 
             if showArchived {
-                ForEach(appState.archivedTotals) { total in
-                    archivedRow(total)
+                // Grouped under the same project headers as the active list, so a task's project and
+                // its inherited tags read the same way in both places. A flat list here was the one
+                // spot in the app where you couldn't tell what an archived task belonged to.
+                ForEach(archivedSections) { section in
+                    archivedHeader(section)
+                    ForEach(section.totals) { total in
+                        archivedRow(total)
+                    }
                 }
             }
         }
+    }
+
+    /// Archived tasks split by project, in the active list's project order; Inbox last.
+    private var archivedSections: [GroupSection] {
+        let byGroup = Dictionary(grouping: appState.archivedTotals) { $0.project.taskProjectID ?? -1 }
+        let sort: ([ProjectTotal]) -> [ProjectTotal] = { rows in
+            rows.sorted { $0.project.name.localizedCaseInsensitiveCompare($1.project.name) == .orderedAscending }
+        }
+        var sections: [GroupSection] = appState.taskProjects.compactMap { group in
+            guard let rows = byGroup[group.id], !rows.isEmpty else { return nil }
+            return GroupSection(id: group.id, name: group.name, colorHex: group.colorHex, totals: sort(rows))
+        }
+        if let inbox = byGroup[-1], !inbox.isEmpty {
+            sections.append(GroupSection(id: -1, name: "Inbox", colorHex: "#8E8E93", totals: sort(inbox)))
+        }
+        return sections
+    }
+
+    /// A quieter version of the active header: same name, count, tags and total, no actions — the
+    /// actions on an archived project are its tasks' unarchive/delete buttons.
+    private func archivedHeader(_ section: GroupSection) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(Color(hex: section.colorHex).opacity(0.5)).frame(width: 7, height: 7)
+            Text(section.name.uppercased())
+                .font(.system(size: 10, weight: .semibold))
+                .kerning(0.6)
+                .foregroundStyle(.secondary)
+            Text("\(section.totals.count)").font(.caption2).foregroundStyle(.tertiary)
+            if section.id != -1, appState.retiredGroupIDs.contains(section.id) {
+                // Every task archived: this project has left the active list entirely.
+                Text("all archived").font(.system(size: 9)).foregroundStyle(.tertiary)
+            }
+            if let tags = appState.tagsByProject[section.id], !tags.isEmpty {
+                ForEach(tags) { tag in
+                    Text(tag.name)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Theme.legibleText(tag.colorHex, dark: colorScheme == .dark).opacity(0.7))
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(Capsule().fill(Color(hex: tag.colorHex).opacity(0.1)))
+                }
+            }
+            Spacer()
+            Text(Format.compact(section.seconds))
+                .font(.caption2.monospacedDigit()).foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 10).padding(.bottom, 2)
     }
 
     /// Why a row is marked dormant, in the row's own tooltip.
@@ -767,28 +839,18 @@ struct ProjectListView: View {
 
     private func archivedRow(_ total: ProjectTotal) -> some View {
         let project = total.project
-        return HStack(spacing: 12) {
-            Circle().fill(Color(hex: project.colorHex).opacity(0.5)).frame(width: 10, height: 10)
+        return HStack(spacing: 9) {
+            // The project-shaded colour, as on an active row — not the task's raw hue, which made one
+            // project's archived tasks a scatter of unrelated colours under a single header.
+            Circle().fill(Color(hex: appState.displayColorHex(for: project)).opacity(0.5))
+                .frame(width: 9, height: 9)
             // Preserve the "done" strike-through if the task was finished before archiving.
             Text(project.name)
+                .font(.callout)
                 .strikethrough(project.finished, color: .secondary)
                 .foregroundStyle(.secondary)
 
-            // Which project it belonged to, and any tag of its own.
-            //
-            // The archived list is ONE flat list — it is not grouped under the section headers
-            // above, and in Recent it has no headers to sit under either — so a row that omits
-            // these is the only place in the app where you cannot tell what a task was part of.
-            // 110 of 130 archived tasks here are in a real project, and "unarchive this one"
-            // is hard to answer for a bare name. Shown dimmer than on an active row: this is
-            // context for a decision, not a live label.
-            if let group = appState.shortGroupName(forTaskID: project.id) {
-                Text(group)
-                    .font(.system(size: 9))
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 5).padding(.vertical, 1)
-                    .background(Capsule().fill(Color.secondary.opacity(0.12)))
-            }
+            // The task's OWN tags; its project and the project's tags are on the header above.
             if let tags = appState.ownTagsByTask[project.id] {
                 ForEach(tags) { tag in
                     Text(tag.name)
@@ -801,7 +863,7 @@ struct ProjectListView: View {
 
             Spacer()
             Text(Format.compact(total.seconds))
-                .font(.system(.body, design: .monospaced))
+                .font(.system(.callout, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
             iconButton("tray.and.arrow.up", tint: .accentColor, help: "Unarchive") {
@@ -811,9 +873,10 @@ struct ProjectListView: View {
                 pendingDelete = project
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.05)))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        // Same size and shape as an active row, so the two halves of the list read as one.
+        .background(RoundedRectangle(cornerRadius: 7).fill(Color.secondary.opacity(0.05)))
     }
 
     // MARK: - Add bar

@@ -297,7 +297,15 @@ final class AppState: ObservableObject {
         let todayVisible = active.filter { $0.showsInToday(now: now) }
         todayTotals = Aggregations.todayTotals(projects: todayVisible, intervals: closed, now: now).sorted(by: byFinished)
         archivedTotals = Aggregations.allTimeTotals(projects: archived, intervals: closed, now: now)
+        // A project is retired when it has tasks and every one of them is archived. "Has tasks"
+        // matters: a project created a moment ago is empty too, and it must stay in the active list
+        // or its first task has nowhere to go.
+        let activeGroups = Set(active.compactMap(\.taskProjectID))
+        retiredGroupIDs = Set(archived.compactMap(\.taskProjectID)).subtracting(activeGroups)
     }
+
+    /// Projects whose tasks are all archived — shown under Archived, not in the active list.
+    @Published private(set) var retiredGroupIDs: Set<Int64> = []
 
     /// `todayTotals` in recency order — most recently worked first, finished tasks last.
     ///
