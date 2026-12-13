@@ -200,9 +200,18 @@ struct ProjectListView: View {
                         activeRow(total)
                     }
                 } else {
-                    ForEach(Array(groupedSections.enumerated()), id: \.element.id) { idx, section in
+                    ForEach(groupedSections, id: \.id) { section in
                         groupHeader(section)
-                            .id(idx == 0 ? "list-top" : "section-\(section.id)")
+                            // Identity is the GROUP, never its position. Keying the first header
+                            // "list-top" gave it a positional identity while the ForEach around it
+                            // identified rows by group id: switching Today → All Time adds sections,
+                            // so a different group arrives at index 0, SwiftUI reuses the view that
+                            // already owns "list-top", and that header keeps the PREVIOUS group's
+                            // name, tag, colour and count above the new group's rows. It rendered
+                            // `profiling`'s six tasks under an "EASEOFLIFE 3" header — 3 being
+                            // easeoflife's count from the Today scope, which is the tell that a
+                            // whole stale header survived rather than anything being miscomputed.
+                            .id("section-\(section.id)")
                         if !collapsed.contains(section.id) {
                             if section.totals.isEmpty {
                                 Text("Drag tasks here")
@@ -424,7 +433,13 @@ struct ProjectListView: View {
                     withAnimation(.easeOut(duration: 0.25)) {
                         switch edge {
                         case .top:
-                            proxy.scrollTo("list-top", anchor: .top)
+                            // The first section by name, mirroring the bottom edge below. There is
+                            // no fixed "list-top" id any more: that was a positional identity on a
+                            // view the ForEach identifies by group, which is what let a header
+                            // outlive its own section.
+                            if let first = groupedSections.first {
+                                proxy.scrollTo("section-\(first.id)", anchor: .top)
+                            }
                         case .bottom:
                             if let last = groupedSections.last {
                                 proxy.scrollTo("section-\(last.id)", anchor: .bottom)
