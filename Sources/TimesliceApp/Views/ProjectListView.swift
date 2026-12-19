@@ -47,11 +47,6 @@ struct ProjectListView: View {
     @State private var editingGroupName = ""
     /// Group a card is currently hovered over during a drag.
     @State private var dropTargetID: Int64?
-    /// Row under the pointer, so grip dots only assert themselves on hover.
-    @State private var hoveredRowID: Int64?
-    /// Group header under the pointer — its bulk actions only appear on hover, keeping the
-    /// header uncluttered.
-    @State private var hoveredGroupID: Int64?
     /// Project being dragged by its grip, so a drop on another header reorders instead of
     /// trying to move tasks.
     @State private var draggingGroupID: Int64?
@@ -203,8 +198,12 @@ struct ProjectListView: View {
                         activeRow(total)
                     }
                 } else {
-                    ForEach(groupedSections, id: \.id) { section in
-                        groupHeader(section)
+                    // Computed ONCE per body: `groupedSections` filters and sorts every task into its
+                    // project, and each header used to call it again just to ask whether it was first —
+                    // 23 full regroupings per rebuild with 23 projects.
+                    let sections = groupedSections
+                    ForEach(sections, id: \.id) { section in
+                        groupHeader(section, isFirst: section.id == sections.first?.id)
                             // Identity is the GROUP, never its position. Keying the first header
                             // "list-top" gave it a positional identity while the ForEach around it
                             // identified rows by group id: switching Today → All Time adds sections,
@@ -309,8 +308,7 @@ struct ProjectListView: View {
         return sections
     }
 
-    private func groupHeader(_ section: GroupSection) -> some View {
-        let isFirstSection = groupedSections.first?.id == section.id
+    private func groupHeader(_ section: GroupSection, isFirst isFirstSection: Bool) -> some View {
         let isCollapsed = collapsed.contains(section.id)
         let isDropTarget = dropTargetID == section.id
         return HStack(spacing: 6) {
@@ -393,7 +391,7 @@ struct ProjectListView: View {
             if section.id != -1 {
                 GripDots()
                     .foregroundStyle(.tertiary)
-                    .opacity(hoveredGroupID == section.id ? 0.8 : 0)
+                    .modifier(HoverOpacity(hovered: 0.8, idle: 0))
                     .contentShape(Rectangle())
                     .onDrag {
                         draggingGroupID = section.id
@@ -402,7 +400,7 @@ struct ProjectListView: View {
                     .help("Drag to reorder project")
             }
         }
-        .onHover { hoveredGroupID = $0 ? section.id : (hoveredGroupID == section.id ? nil : hoveredGroupID) }
+        .modifier(RowHover())
         .padding(.leading, 3).padding(.trailing, 8)
         .padding(.top, isFirstSection ? 2 : 10).padding(.bottom, 4)
         .background(
@@ -551,7 +549,7 @@ struct ProjectListView: View {
                 // Grip dots: the affordance that this card can be picked up and dropped.
                 GripDots()
                     .foregroundStyle(.tertiary)
-                    .opacity(hoveredRowID == project.id ? 1 : 0.25)
+                    .modifier(HoverOpacity(hovered: 1, idle: 0.25))
                     .contentShape(Rectangle())
                     // Drag ONLY from the grip. Attached to the whole row it swallowed vertical
                     // drags and the list couldn't be scrolled.
@@ -694,7 +692,7 @@ struct ProjectListView: View {
                 appState.selectedProjectID = project.id
             }
         }
-        .onHover { hoveredRowID = $0 ? project.id : (hoveredRowID == project.id ? nil : hoveredRowID) }
+        .modifier(RowHover())
         .contextMenu {
             projectMenu(for: project)
             tagMenu(for: .task(project.id))
@@ -1202,5 +1200,41 @@ enum DragSessionWatcher {
             NotificationCenter.default.post(name: .dragSessionEnded, object: nil)
             return event
         }
+    }
+}
+
+// MARK: - Hover, kept local to the row
+
+/// Tracks the pointer for ONE row or header and publishes it only to that row's subtree.
+///
+/// The hovered id used to be `@State` on `ProjectListView`, so every row the pointer crossed rebuilt
+/// the whole list body — and while scrolling, rows slide under a stationary pointer continuously.
+/// That meant re-evaluating every visible row and regrouping all tasks once per frame of scroll,
+/// which is what made All Time stutter. Here a hover change invalidates only the views that read
+/// `rowHovered`: the grip dots of the row being entered and the one being left.
+private struct RowHover: ViewModifier {
+    @State private var hovering = false
+    func body(content: Content) -> some View {
+        content
+            .environment(\.rowHovered, hovering)
+            .onHover { hovering = $0 }
+    }
+}
+
+/// Opacity driven by the enclosing `RowHover`, so only this view re-renders on hover.
+private struct HoverOpacity: ViewModifier {
+    @Environment(\.rowHovered) private var rowHovered
+    let hovered: Double
+    let idle: Double
+    func body(content: Content) -> some View {
+        content.opacity(rowHovered ? hovered : idle)
+    }
+}
+
+private struct RowHoveredKey: EnvironmentKey { static let defaultValue = false }
+private extension EnvironmentValues {
+    var rowHovered: Bool {
+        get { self[RowHoveredKey.self] }
+        set { self[RowHoveredKey.self] = newValue }
     }
 }
