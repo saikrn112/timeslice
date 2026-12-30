@@ -11,6 +11,7 @@ import TimesliceCore
 ///
 ///     swift run TimesliceTrim --db <path> --id 2353 --from "2026-09-27 07:10:50" --to "2026-09-27 07:31:41"
 ///     swift run TimesliceTrim --db <path> --id 2353 --keep-minutes 20
+///     swift run TimesliceTrim --db <path> --add 248 --from "2026-12-29 19:48:04" --to "2026-12-29 20:52:46"
 ///
 /// `--keep-minutes` is the common case: keep the first N minutes of the interval and cut the rest.
 /// Prints the row before and after, and refuses a running interval (its end moves with the clock, so
@@ -102,6 +103,32 @@ do {
         guard CommandLine.arguments.contains("--apply") else { print("dry run — pass --apply to write"); exit(0) }
         let moved = try store.mergeTask(id: from, into: to)
         print("moved \(moved) interval(s); [\(from)] deleted")
+        exit(0)
+    }
+    // `--add TASK --from --to` records a block you forgot to time ("I was on X from 7:48 to 8:53").
+    // Refuses any overlap, so it can never double-count. The row is stamped with THIS Mac's device id,
+    // read from the live data folder rather than beside `--db`: a rehearsal copy has no device-id file,
+    // and the id derived in its place made the block show up as a fourth device. `--to now` is allowed.
+    if let taskRaw = value(for: "--add"), let task = Int64(taskRaw) {
+        guard let dbPath = value(for: "--db") else { print("need --db"); exit(2) }
+        let store = try IntervalStore(databaseURL: URL(fileURLWithPath: dbPath))
+        try store.migrateIfNeeded()
+        guard let name = try store.listProjects(includeArchived: true).first(where: { $0.id == task })?.name
+        else { print("no task \(task)"); exit(1) }
+        guard let from = value(for: "--from").flatMap(formatter.date(from:)),
+              let to = value(for: "--to") == "now" ? Date() : value(for: "--to").flatMap(formatter.date(from:)),
+              from < to else { print("need --from \"y-M-d H:m:s\" --to \"y-M-d H:m:s\"|now"); exit(2) }
+        let clash = try store.intervals(from: from, to: to).filter { ($0.end ?? Date()) > from && $0.start < to }
+        let names = Dictionary(uniqueKeysWithValues: try store.listProjects(includeArchived: true).map { ($0.id, $0.name) })
+        guard clash.isEmpty else {
+            print("refused: overlaps"); clash.forEach { print(describe($0, names[$0.projectID] ?? "?")) }; exit(1)
+        }
+        let device = value(for: "--device") ?? TimeslicePaths.deviceID()
+        print(String(format: "add [%d] %@  %@ → %@  %.1fm  %@", task, name, formatter.string(from: from),
+                     formatter.string(from: to), to.timeIntervalSince(from) / 60, device))
+        guard CommandLine.arguments.contains("--apply") else { print("dry run — pass --apply to write"); exit(0) }
+        try store.insertClosedInterval(projectID: task, start: from, end: to, deviceID: device)
+        print("added")
         exit(0)
     }
     if CommandLine.arguments.contains("--overlaps") {
