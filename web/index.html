@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<base href="/timeslice/">
+<title>Timeslice</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-title" content="Timeslice">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Timeslice</h1>
+  <div class="scope" role="group" aria-label="Show">
+    <button id="scope-today" type="button">Today</button>
+    <button id="scope-all" type="button">All Time</button>
+  </div>
+  <button id="open-settings" class="icon" type="button" aria-label="Settings">
+    <svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+    <span id="badge" hidden></span>
+  </button>
+</header>
+<p id="banner" role="status" hidden></p>
+<main>
+  <section id="now" class="card" aria-label="Current task"></section>
+  <div id="list"></div>
+</main>
+<form id="search">
+  <input id="query" type="text" placeholder="Search or add a task" aria-label="Search or add a task"
+         autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="go">
+  <button id="clear" type="button" class="icon" aria-label="Clear" hidden>
+    <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>
+  </button>
+</form>
+<dialog id="sheet"></dialog>
+<script src="app.js" type="module"></script>
+</body>
+</html>

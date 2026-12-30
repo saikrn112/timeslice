@@ -1,7 +1,9 @@
-import CoreGraphics
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
+#endif
 
 /// Turning an image into the PNG bytes an attachment stores.
 ///
@@ -33,6 +35,7 @@ public enum ImageBytes {
                 max(1, Int((Double(height) * scale).rounded())))
     }
 
+    #if canImport(CoreGraphics)
     /// PNG bytes for `image`, downscaled if it's bigger than `maxDimension`.
     public static func png(from image: CGImage, maxDimension: Int = maxDimension) -> Data? {
         let target = targetSize(width: image.width, height: image.height,
@@ -60,4 +63,5 @@ public enum ImageBytes {
         guard CGImageDestinationFinalize(dest) else { return nil }
         return data as Data
     }
+    #endif
 }

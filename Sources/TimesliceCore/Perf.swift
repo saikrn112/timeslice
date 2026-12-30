@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os.signpost
+#endif
 
 /// Timing for the paths that actually cost something, kept cheap enough to leave on.
 ///
@@ -30,7 +32,9 @@ public final class Perf: @unchecked Sendable {
 
     private let lock = NSLock()
     private var stats: [String: Stat] = [:]
+    #if canImport(os)
     private let log = OSLog(subsystem: "com.timeslice", category: .pointsOfInterest)
+    #endif
 
     /// Off by default. Instrumentation that's always on is a cost you can't see, which is the exact thing
     /// being hunted — so it's opt-in from Settings and persists across launches.
@@ -44,12 +48,16 @@ public final class Perf: @unchecked Sendable {
     @discardableResult
     public func measure<T>(_ name: String, _ body: () throws -> T) rethrows -> T {
         guard isEnabled else { return try body() }
+        #if canImport(os)
         let id = OSSignpostID(log: log)
         os_signpost(.begin, log: log, name: "measure", signpostID: id, "%{public}s", name)
+        #endif
         let started = Date()
         defer {
             record(name, seconds: Date().timeIntervalSince(started))
+            #if canImport(os)
             os_signpost(.end, log: log, name: "measure", signpostID: id, "%{public}s", name)
+            #endif
         }
         return try body()
     }

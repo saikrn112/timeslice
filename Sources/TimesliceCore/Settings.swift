@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(Combine)
 import Combine
+#endif
 
 /// Today vs All Time — the scope both the Mac's task list and the phone's toggle between.
 ///

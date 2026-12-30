@@ -15,6 +15,7 @@ own. Off by default; the app is fully local-first without it.
 | `TimesliceUI` | Shared SwiftUI: `Theme`, bars, rings, `Format`, the planner week grid. |
 | `TimesliceApp` | The Mac app (AppKit + SwiftUI). |
 | `TimesliceIntents` | App Intents shared by the phone app and its widget extension. |
+| `TimesliceServer` | The web version's server, synced as `iphone-cloud`. **Linux only**; the app is `web/`. |
 | `TimesliceSelfTest` | The test suite — an executable, not XCTest. |
 | `TimesliceSeed` | Seeds realistic data into any database file (`--preset rich`, `--preset screenshot`). |
 | `TimeslicePlan` | Prints the Planner's computation for a real database, read-only. |
@@ -502,6 +503,21 @@ migrations correct in a way hand-written SQL would not.
   debug dylib. A 58KB executable should have raised the question.
 - **Read Apple's docs early.** The reference pages are JS-rendered; fetch
   `https://developer.apple.com/tutorials/data/documentation/<path>.json` instead.
+
+## Working on the web version
+
+`Sources/TimesliceServer` + `web/`, deployed to the owner's Linux box by `scripts/server/` (its README covers
+install, updates and who gets in). It exists because the installed phone app needs a reinstall every 7 days.
+
+- **Pushing to `main` deploys it.** The box polls, builds, runs the self-tests and swaps the new version in.
+- **Core must keep compiling on Linux.** No unguarded Apple-only imports; gaps are filled in `LinuxCompat.swift`.
+  Check with Docker, no Mac toolchain needed: `docker build -f scripts/server/Dockerfile .`
+- **Run the self-tests there with a US `TZ`.** Four checks use `Calendar.current` and fail under UTC. The server
+  itself passes an explicit calendar in the phone's zone everywhere, and must keep doing so.
+- **A tap is an event with a time, never a command.** The phone queues taps offline, so everything goes through
+  `TimerReplay`, including live taps. Don't add an endpoint that acts "now".
+- **Service workers don't see Playwright's `extraHTTPHeaders`.** To test in a browser, put a small proxy in front
+  that adds `Tailscale-User-Login`, or the worker's own fetches are refused and it silently never installs.
 
 ## Drive sync setup
 

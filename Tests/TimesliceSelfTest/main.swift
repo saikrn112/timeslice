@@ -1,8 +1,11 @@
 import Foundation
-import ImageIO
 import TimesliceCore
+// The web server's Linux box runs this suite too, without the drawing and image checks.
+#if canImport(SwiftUI)
+import ImageIO
 import TimesliceUI
 import SwiftUI
+#endif
 
 // Minimal assertion harness (no XCTest/swift-testing under Command Line Tools).
 var failures = 0
@@ -2291,7 +2294,7 @@ func testReplan() {
 
     // Being ahead is not a backlog. An allocation with more done than expected owes nothing.
     do {
-        let r = Replan.compute(plan: plan, input: input, actuals: [1: 8 * 3600],
+        let r = Replan.compute(plan: plan, input: input, actuals: [1: 8 * 3600.0],
                                elapsedWeekdays: [1, 2, 3], remainingWeekdays: [4, 5, 6, 7])
         check(r.items.first?.debtSeconds == 0, "ahead of schedule is not a debt")
         check(r.items.first?.standing == .onTrack, "and reads as on track")
@@ -2301,7 +2304,7 @@ func testReplan() {
 
     // Met, so nothing is owed at all.
     do {
-        let r = Replan.compute(plan: plan, input: input, actuals: [1: 10 * 3600],
+        let r = Replan.compute(plan: plan, input: input, actuals: [1: 10 * 3600.0],
                                elapsedWeekdays: [1, 2, 3], remainingWeekdays: [4, 5, 6, 7])
         check(r.items.first?.standing == .met, "a finished allocation is met, not on track")
         check(r.items.first?.remainingSeconds == 0, "with nothing remaining")
@@ -2339,7 +2342,7 @@ func testReplan() {
     do {
         let weekdayOnly = floor(1, .project(10), hours: 10, weekdays: .weekdaysOnly)
         let wInput = plannerInput([weekdayOnly], membership: m)
-        let r = Replan.compute(plan: Planner.plan(wInput), input: wInput, actuals: [1: 3 * 3600],
+        let r = Replan.compute(plan: Planner.plan(wInput), input: wInput, actuals: [1: 3 * 3600.0],
                                elapsedWeekdays: [1, 2, 3, 4, 5, 6], remainingWeekdays: [7])
         check(r.items.first?.standing == .unreachable, "Saturday is not one of its days")
         check(r.items.first?.adviceIfUnreachable.contains("none of its days are left") == true,
@@ -2568,7 +2571,7 @@ func testDailyPlan() {
         let target = floor(1, .project(10), hours: 7)
         let input = plannerInput([target], membership: m)
         let daily = Replan.dailyPlan(input: input, plan: Planner.plan(input),
-                                     creditedByWeekday: [1: [1: 9 * 3600]],
+                                     creditedByWeekday: [1: [1: 9 * 3600.0]],
                                      remainingWeekdays: [5, 6, 7])
         check(daily.byDay.isEmpty, "an allocation already met asks for nothing")
     }
@@ -2833,11 +2836,11 @@ func testHistoricalWeek() {
                                        4: 2 * 3600, 5: 3 * 3600]
     check(PlannerWeek.neverHappened(floors: all, credited: over, nested: [7]).isEmpty,
           "a week that beat every allocation has an empty pool")
-    check(PlannerWeek.neverHappened(floors: [met], credited: [5: 3 * 3600 - 30]).isEmpty,
+    check(PlannerWeek.neverHappened(floors: [met], credited: [5: 3 * 3600.0 - 30]).isEmpty,
           "under a minute short is not a block")
 
     // Month view scales the weekly rate, which is what the goal rows read.
-    let month = PlannerWeek.neverHappened(floors: [office], credited: [1: 40 * 3600], weeks: 4)
+    let month = PlannerWeek.neverHappened(floors: [office], credited: [1: 40 * 3600.0], weeks: 4)
     check(abs((month.first?.missed ?? 0) - 100 * 3600) < 1,
           "a month wants four weeks of it")
 
@@ -3048,7 +3051,7 @@ func testPlannerMonthWeeks() {
     check(hindsight.contains { $0.id == 2 && $0.lastWeek == 5 },
           "and the weekend allocation's under the last week holding a weekend day")
     check(PlannerMonth.neverHappened(floors: floors, month: september,
-                                     credited: [1: 200 * 3600, 2: 20 * 3600], calendar: cal).isEmpty,
+                                     credited: [1: 200 * 3600.0, 2: 20 * 3600.0], calendar: cal).isEmpty,
           "a month that beat every allocation owes nothing")
 
     // A span with none of an allocation's days asks nothing of it.
@@ -3120,21 +3123,21 @@ func testPlannerMonthWeeks() {
 
     // MARK: Sharing room, with no allocation outranking another
 
-    let none = PlannerMonth.share(room: 0, wants: [1: 5 * 3600, 2: 5 * 3600])
+    let none = PlannerMonth.share(room: 0, wants: [1: 5 * 3600.0, 2: 5 * 3600.0])
     check(none.placed.isEmpty, "no room places nothing")
     check(approx(none.leftover.values.reduce(0, +), 10 * 3600, 1), "and everything comes back")
 
-    let plenty = PlannerMonth.share(room: 20 * 3600, wants: [1: 5 * 3600, 2: 2 * 3600])
+    let plenty = PlannerMonth.share(room: 20 * 3600.0, wants: [1: 5 * 3600.0, 2: 2 * 3600.0])
     check(approx(plenty.placed[1] ?? 0, 5 * 3600, 1) && approx(plenty.placed[2] ?? 0, 2 * 3600, 1),
           "room for everything places everything, unrounded")
     check(plenty.leftover.isEmpty, "with nothing left over")
 
-    let tight = PlannerMonth.share(room: 2 * 3600, wants: [1: 10 * 3600, 2: 10 * 3600])
+    let tight = PlannerMonth.share(room: 2 * 3600.0, wants: [1: 10 * 3600.0, 2: 10 * 3600.0])
     check(approx(tight.placed[1] ?? 0, 3600, 1) && approx(tight.placed[2] ?? 0, 3600, 1),
           "a contested hour is split evenly, in half-hour turns")
     check(approx(tight.leftover.values.reduce(0, +), 18 * 3600, 1), "and the rest is reported")
 
-    let lopsided = PlannerMonth.share(room: 2 * 3600, wants: [1: 3600, 2: 100 * 3600])
+    let lopsided = PlannerMonth.share(room: 2 * 3600.0, wants: [1: 3600.0, 2: 100 * 3600.0])
     check(approx(lopsided.placed[1] ?? 0, 3600, 1),
           "a small want isn't starved by a large one — there is no priority")
     check(approx(lopsided.placed[2] ?? 0, 3600, 1), "they take the same turns")
@@ -3530,7 +3533,7 @@ func testPerDayPlan() {
     // A day that got its share owes nothing and misses nothing.
     do {
         let plan = Replan.perDayPlan(input: input,
-                                     creditedByWeekday: [1: [1: 2 * 3600], 5: [1: 2 * 3600]],
+                                     creditedByWeekday: [1: [1: 2 * 3600.0], 5: [1: 2 * 3600.0]],
                                      remainingWeekdays: [5, 6, 7])
         check(plan.byDay[5] == nil, "a day already at its share owes nothing")
         check(plan.missedByDay[1] == nil, "and a past day that met its share missed nothing")
@@ -3539,7 +3542,7 @@ func testPerDayPlan() {
     // Doing extra on one day does NOT reduce what another day owes. That's the difference from catch up,
     // and the reason someone might want this: the days don't move under you.
     do {
-        let plan = Replan.perDayPlan(input: input, creditedByWeekday: [5: [1: 9 * 3600]],
+        let plan = Replan.perDayPlan(input: input, creditedByWeekday: [5: [1: 9 * 3600.0]],
                                      remainingWeekdays: [5, 6, 7])
         check(approx((plan.byDay[6]?[1]?.intended ?? 0) / 3600, 2, 0.01),
               "a huge day elsewhere leaves tomorrow's share untouched")
@@ -4256,6 +4259,7 @@ func testIntervalSlice() {
 
 // MARK: - Image downscaling
 
+#if canImport(SwiftUI)
 func testImageBytes() {
     print("Image bytes:")
     let target = ImageBytes.targetSize(width: 3024, height: 1964, maxDimension: 1600)
@@ -4289,6 +4293,7 @@ func testImageBytes() {
         check(false, "the encoded PNG decodes again")
     }
 }
+#endif
 
 // MARK: - Paused presence
 
@@ -6003,6 +6008,74 @@ func testPalette() {
 }
 
 
+// MARK: - Taps that arrive late (web app)
+
+func testTimerReplay() throws {
+    print("\nTimer replay:")
+    let t0 = date(2026, 12, 29, 9, 0)
+    func at(_ minutes: Double) -> Date { t0.addingTimeInterval(minutes * 60) }
+    /// Rows as "task start-end" in minutes, open rows ending in "…", so a failure prints the timeline.
+    func rows(_ store: IntervalStore) throws -> [String] {
+        try store.intervals().filter { $0.end != $0.start }.map { i in
+            let s = Int((i.start.timeIntervalSince(t0) / 60).rounded())
+            let e = i.end.map { String(Int(($0.timeIntervalSince(t0) / 60).rounded())) } ?? "…"
+            return "\(i.projectID) \(s)-\(e)"
+        }
+    }
+    func expect(_ want: [String], _ what: String,
+                _ body: (IntervalStore, Int64, Int64) throws -> Void) throws {
+        let (store, url) = try makeStore(); defer { try? FileManager.default.removeItem(at: url) }
+        store.localDeviceID = "iphone-cloud"
+        let a = try store.createProject(name: "a", colorHex: "#f00")
+        let b = try store.createProject(name: "b", colorHex: "#0f0")
+        try body(store, a, b)
+        let got = try rows(store)
+        check(got == want, "\(what), got \(got)")
+    }
+    let now = at(120)
+    func tap(_ s: IntervalStore, _ id: Int64?, _ m: Double) throws {
+        try TimerReplay.apply(.init(taskID: id, at: at(m)), to: s, now: now)
+    }
+
+    try expect(["1 0-10", "2 10-25", "1 40-…"], "an offline queue replays with its own times") { s, a, b in
+        try tap(s, a, 0); try tap(s, b, 10); try tap(s, nil, 25); try tap(s, a, 40)
+    }
+    try expect(["1 0-10", "2 10-…"], "a late switch rewinds the timer that kept running") { s, a, b in
+        try s.switchTo(projectID: a, at: at(0)); try tap(s, b, 10)
+    }
+    // The running session has already been rolled into 20-minute blocks. By block start, 20-40 looks
+    // newer than a tap at minute 10; by session it isn't.
+    try expect(["1 0-10", "2 10-…"], "blocks of an older session don't outrank the tap") { s, a, b in
+        try s.switchTo(projectID: a, at: at(0))
+        _ = try s.rollOpenInterval(chunkSeconds: 1200, now: at(70))
+        try tap(s, b, 10)
+    }
+    try expect(["1 0-10"], "a late pause trims every block after it") { s, a, _ in
+        try s.switchTo(projectID: a, at: at(0))
+        _ = try s.rollOpenInterval(chunkSeconds: 1200, now: at(70))
+        try tap(s, nil, 10)
+    }
+    try expect(["2 10-30", "1 30-…"], "a session started later stands, and bounds the earlier one") { s, a, b in
+        try s.switchTo(projectID: a, at: at(30)); try tap(s, b, 10)
+    }
+    try expect(["2 10-20", "1 30-…"], "and a pause before it ends only the earlier one") { s, a, b in
+        try s.switchTo(projectID: a, at: at(30)); try tap(s, b, 10); try tap(s, nil, 20)
+    }
+    try expect(["1 0-…"], "starting the running task again continues it") { s, a, _ in
+        try s.switchTo(projectID: a, at: at(0)); try tap(s, a, 10)
+    }
+    try expect(["1 0-10"], "a pause with nothing running changes nothing") { s, a, _ in
+        try s.insertClosedInterval(projectID: a, start: at(0), end: at(10)); try tap(s, nil, 50)
+    }
+    try expect(["1 120-…"], "a clock running ahead can't book the future") { s, a, _ in
+        try tap(s, a, 500)
+    }
+    try expect(["1 0-60", "2 10-…"], "another device's rows are left for the merge") { s, a, b in
+        try s.insertClosedInterval(projectID: a, start: at(0), end: at(60), deviceID: "macbook")
+        try tap(s, b, 10)
+    }
+}
+
 // MARK: - Shared bar components (TimesliceUI)
 
 /// `InlineBar` draws its percentage INSIDE the bar, so the label colour has to flip based on the
@@ -6012,6 +6085,7 @@ func testPalette() {
 /// Also guards the platform branch: a macOS build cannot typecheck the `#if canImport(UIKit)` arm at
 /// all, so these run on the macOS arm and the iOS arm is verified separately by compiling for the
 /// iOS SDK. Keeping them in step is manual.
+#if canImport(SwiftUI)
 func testInlineBarContrast() {
     print("\nInlineBar contrast:")
 
@@ -6054,6 +6128,7 @@ func testInlineBarContrast() {
         check((l > 0.6) == (picked == .black), "verdict \(name) label agrees with its luminance")
     }
 }
+#endif
 
 
 // MARK: - TaskOrdering (shared recency order)
@@ -6775,6 +6850,7 @@ func testCrossDeviceTakeover() throws {
 /// `durationHundredths` is what the in-app clock renders 30 times a second, so its edges matter: a format
 /// that can emit `.100`, or that rounds up to a whole second early, produces a visible jump on a digit the
 /// eye is already tracking.
+#if canImport(SwiftUI)
 func testDurationHundredths() {
     print("\nHundredths format:")
     check(Format.durationHundredths(0) == "0:00.00", "zero")
@@ -6796,6 +6872,7 @@ func testDurationHundredths() {
     check(Format.durationHundredths(9.99).count == Format.durationHundredths(1.01).count,
           "same width regardless of value, within a magnitude")
 }
+#endif
 
 // MARK: - Footprint series bucketing
 
@@ -7238,7 +7315,9 @@ do {
     testFeedbackAttachments()
     testSharedSettings()
     testIntervalSlice()
+    #if canImport(SwiftUI)
     testImageBytes()
+    #endif
     testPausedPresence()
     try testTaskNameReuse()
     try testDeleteInterval()
@@ -7271,7 +7350,9 @@ do {
     testPrimaryOwner()
     testHeavyOverlap()
     testPalette()
+    #if canImport(SwiftUI)
     testInlineBarContrast()
+    #endif
     testTaskOrdering()
     try testCreateProjectFilesIntoGroup()
     try testBudgetRows()
@@ -7281,13 +7362,16 @@ do {
     testReversedClientID()
     try testDemoSeedInvariants()
     try testAllocationLifecycle()
+    #if canImport(SwiftUI)
     testDurationHundredths()
+    #endif
     testFootprintSeries()
     try testWindowTotals()
     try testCrossDeviceTakeover()
     try testMergeResolvesClosedOverlaps()
     try testRollOpenInterval()
     try testOpenSessionStart()
+    try testTimerReplay()
     testSessionNormalizedClaims()
     try testFeedback()
     try testAllocationOrdering()
