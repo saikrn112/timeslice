@@ -38,7 +38,7 @@ main() {
   if start "$root" && healthy; then
     echo "$new" > "$root/deployed"
     rm -f "$root/rejected"
-    docker image prune -f >/dev/null
+    docker image prune -f --filter label=app=timeslice-web >/dev/null
     echo "$(date -Is) now running ${new:0:12}"
     return
   fi
