@@ -36,7 +36,8 @@ if ! tailscale serve status 2>/dev/null | grep -q '/timeslice\b'; then
     || { echo "If that was a permission error, run: sudo tailscale set --operator=$me   then this script again."; exit 1; }
 fi
 
-line="*/5 * * * * $root/src/scripts/server/update.sh >> $root/update.log 2>&1"
+# Cron starts with a bare environment, so a non-default folder has to be spelled out.
+line="*/5 * * * * TIMESLICE_HOME='$root' $root/src/scripts/server/update.sh >> $root/update.log 2>&1"
 others=$(crontab -l 2>/dev/null | grep -vF "$root/src/scripts/server/update.sh" || true)
 printf '%s\n' ${others:+"$others"} "$line" | crontab -
 

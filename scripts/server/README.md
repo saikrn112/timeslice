@@ -23,7 +23,8 @@ the icon.
 
 ## How it behaves
 
-- **Updates.** Cron runs `update.sh` every 5 minutes. A new commit on `main` is built and self-tested, then
+- **Updates.** Cron runs `update.sh` every 5 minutes. A new commit on `main` (or the branch given as
+  `BRANCH=… install.sh`) is built and self-tested, then
   swapped in; the previous version comes back if the new one doesn't answer. The phone picks it up the next
   time it is opened online. Log: `~/.local/share/timeslice-web/update.log`.
 - **Offline.** Taps are kept on the phone with their times and sent on the next open. `TimerReplay` applies
@@ -33,7 +34,7 @@ the icon.
 - **One shared address.** Every app on it shares an origin, hence the `timeslice` names on storage and
   caches. If a phone shows another app at `/timeslice/`, that app's old service worker was registered at the
   root; load the page once more.
-- **Data.** `~/.local/share/timeslice-web/data`. Google Drive holds the same history.
+- **Data.** `~/.local/share/timeslice-web/data`, or under `TIMESLICE_HOME` if that was set for the install. Google Drive holds the same history.
 
 ## Try it locally
 
