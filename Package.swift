@@ -1,6 +1,14 @@
 // swift-tools-version: 5.9
 import PackageDescription
 
+// The Linux box builds only what the web version needs: Core, its server and the self-tests. Apple ships
+// SQLite as a module; Linux needs the system library declared.
+#if os(Linux)
+let coreDependencies: [Target.Dependency] = ["CSQLite"]
+#else
+let coreDependencies: [Target.Dependency] = []
+#endif
+
 let package = Package(
     name: "Timeslice",
     platforms: [
@@ -35,6 +43,7 @@ let package = Package(
 
         .target(
             name: "TimesliceCore",
+            dependencies: coreDependencies,
             path: "Sources/TimesliceCore",
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
@@ -116,3 +125,16 @@ let package = Package(
         ),
     ]
 )
+
+#if os(Linux)
+// Web Push needs P-256 and AES-GCM, which Apple platforms have built in and Linux doesn't.
+package.dependencies.append(.package(url: "https://github.com/apple/swift-crypto.git", exact: "3.15.1"))
+package.products = [.executable(name: "TimesliceServer", targets: ["TimesliceServer"])]
+package.targets = [
+    .systemLibrary(name: "CSQLite", path: "Sources/CSQLite", providers: [.apt(["libsqlite3-dev"])]),
+    .target(name: "TimesliceCore", dependencies: coreDependencies, path: "Sources/TimesliceCore"),
+    .executableTarget(name: "TimesliceServer", dependencies: ["TimesliceCore", .product(name: "Crypto", package: "swift-crypto")], path: "Sources/TimesliceServer"),
+    .executableTarget(name: "TimesliceSeed", dependencies: ["TimesliceCore"], path: "Tools/TimesliceSeed"),
+    .executableTarget(name: "TimesliceSelfTest", dependencies: ["TimesliceCore"], path: "Tests/TimesliceSelfTest"),
+]
+#endif

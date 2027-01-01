@@ -92,6 +92,9 @@ public enum TimeslicePaths {
     /// (`D84AP`) and the model lives in `hw.machine`. Reading the wrong one yields a label no human
     /// recognises.
     private static func hardwareModel() -> String? {
+        #if os(Linux)
+        return nil      // no model sysctl; the server is given its id explicitly anyway
+        #else
         #if os(macOS)
         let key = "hw.model"
         #else
@@ -104,6 +107,7 @@ public enum TimeslicePaths {
         sysctlbyname(key, &chars, &size, nil, 0)
         let value = String(cString: chars)
         return value.isEmpty ? nil : value
+        #endif
     }
 
     private static func slugify(_ s: String) -> String {

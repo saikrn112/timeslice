@@ -101,7 +101,13 @@ public enum GoogleOAuth {
 
     /// Parsed once — this is read on every token request.
     private static let configFileValues: [String: String] = {
+        #if os(Linux)
+        // Tilde expansion there asks the password database, which knows nothing of a container's HOME.
+        let home = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
+        let path = configFilePath.replacingOccurrences(of: "~", with: home)
+        #else
         let path = (configFilePath as NSString).expandingTildeInPath
+        #endif
         guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [:] }
         var out: [String: String] = [:]
         for line in text.split(separator: "\n") {

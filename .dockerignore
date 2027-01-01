@@ -1,0 +1,8 @@
+**
+!Package.swift
+!Sources/CSQLite
+!Sources/TimesliceCore
+!Sources/TimesliceServer
+!Tools/TimesliceSeed
+!Tests
+!web

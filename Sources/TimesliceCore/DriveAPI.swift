@@ -51,7 +51,10 @@ public struct DriveAPI: Sendable {
         config.timeoutIntervalForResource = 30
         // Don't queue a request waiting for connectivity: the next cycle is seconds away, and a
         // backlog of waiting requests is what makes a cycle outlast its own interval.
+        // Already false, and read-only, in Linux's Foundation.
+        #if !os(Linux)
         config.waitsForConnectivity = false
+        #endif
         return URLSession(configuration: config)
     }()
 
