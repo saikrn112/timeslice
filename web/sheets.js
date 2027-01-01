@@ -66,7 +66,7 @@ export function settingsSections(app) {
         now.microPauseSeconds === 0 ? 'Off' : now.microPauseSeconds < 60 ? `${now.microPauseSeconds}s` : `${Math.floor(now.microPauseSeconds / 60)}m`,
         () => set('microPauseSeconds', LADDER[Math.max(0, rung - 1)]), () => set('microPauseSeconds', LADDER[Math.min(LADDER.length - 1, rung + 1)])),
       steps('Quiet after', 'tasks untouched this long are marked quiet, not done', 'dormantAfterDays', 5, 0, 365, orOff('d'))),
-    group('Nudges', app.nudgeFoot(),
+    group('Nudges', 'Delivered as notifications. Unlike the Mac, the screen turning off does not pause the timer — a phone screen goes dark while you\'re still working.',
       el('label', { class: 'line' }, titled('Nudges', 'both prompts below'), el('span', { class: 'gap' }),
         el('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !quiet, onchange: e => { e.target.blur(); set('promptsEnabled', e.target.checked ? 1 : 0); } })),
       steps('Still working?', 'ask after a session runs this long', 'autoPauseMinutes', 15, 0, 240, orOff('m'), quiet),

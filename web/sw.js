@@ -20,6 +20,24 @@ self.addEventListener('activate', e => e.waitUntil((async () => {
   await self.clients.claim();
 })()));
 
+// The server decides when, by the iPhone app's own rules, and sends the words. See Nudges.swift.
+self.addEventListener('push', e => {
+  const nudge = e.data?.json() ?? { title: 'Timeslice', body: '' };
+  e.waitUntil(self.registration.showNotification(nudge.title, { body: nudge.body, tag: nudge.kind, renotify: true, icon: 'icon-192.png', data: nudge }));
+});
+
+// An iPhone web app gets no buttons on its notifications, so tapping one opens the same choices.
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const nudge = e.notification.data ?? {};
+  e.waitUntil((async () => {
+    const [open] = await self.clients.matchAll({ type: 'window' });
+    if (!open) return self.clients.openWindow(`./?nudge=${nudge.kind}`);
+    open.postMessage({ nudge: nudge.kind });
+    return open.focus();
+  })());
+});
+
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   const scope = new URL(self.registration.scope).pathname;

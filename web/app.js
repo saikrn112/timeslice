@@ -274,7 +274,7 @@ $('tabs').append(...Object.keys(PAGES).map(name => el('button', { type: 'button'
   el('span', { icon: name }), name === 'tasks' ? 'Tasks' : PAGES[name], name === 'feedback' ? el('i', { id: 'badge', hidden: true }) : null)));
 
 const lent = { call, keep, load, tap: (type, extra) => tap(type, extra), view, taps: () => taps, tab: () => tab, sheet, canEdit: () => tracking,
-  syncSections, nudgeFoot: () => null, nudgeRows: () => [],
+  syncSections, nudgeRows,
   openSettings: () => sheet(shut => ({ title: 'Settings', right: el('button', { type: 'button', class: 'nav-button strong', onclick: shut }, 'Done'), body: settingsSections(lent) })) };
 function show(name) {
   const again = tab === name;
@@ -331,7 +331,10 @@ function render() {
   } }, 'Track time from here'));
   else if (problem) banner.textContent = [problem, waiting].filter(Boolean).join(' · ');
   else if (!online) banner.textContent = ['Offline', waiting].filter(Boolean).join(' · ');
-  else if (trouble) banner.textContent = trouble;
+  // The installed app asks the first time it arms one. A web page may only ask from a tap.
+  else if (installed && canPush && Notification.permission === 'default' && s?.running && s.settings.promptsEnabled) {
+    banner.replaceChildren('Break and “still paused” nudges need notifications. ', el('button', { type: 'button', onclick: allowPush }, 'Turn on'));
+  } else if (trouble) banner.textContent = trouble;
   else banner.hidden = true;
   const notes = Math.max(0, (s?.openNotes ?? 0) + openChange(taps));
   $('badge').textContent = notes;
@@ -360,6 +363,56 @@ function render() {
       el('span', { class: 'gap' }), el('time', {}, compact(t.total)),
       tracking ? el('button', { type: 'button', icon: 'undo', 'aria-label': `Unarchive ${t.name}`, onclick: () => tap('unarchive', { task: t.uid }) }) : null))) : null,
   ].filter(Boolean));
+}
+
+// ---- Nudges. The server holds the clock, since a web page that isn't open can't.
+
+const canPush = 'PushManager' in window && 'Notification' in window;
+let pushNote = null;
+async function subscribe() {
+  const worker = await navigator.serviceWorker.ready, { key } = await call('push');
+  const bytes = Uint8Array.from(atob(key.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
+  let phone = await worker.pushManager.getSubscription();
+  // Made for another server key, so useless to this one.
+  if (phone && String(new Uint8Array(phone.options.applicationServerKey ?? [])) !== String(bytes)) { await phone.unsubscribe(); phone = null; }
+  phone ??= await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
+  await call('push', phone.toJSON());
+}
+/** Must start from a tap: iOS refuses to ask otherwise. */
+async function allowPush() {
+  pushNote = null;
+  if (await Notification.requestPermission() === 'granted') await subscribe().catch(e => { pushNote = e instanceof Refused ? e.message : 'Couldn’t turn notifications on. Try again.'; });
+  render();
+}
+function nudgeRows() {
+  if (!canPush) return [line('Notifications', el('small', {}, installed ? 'not supported here' : 'open from the Home Screen'))];
+  const state = Notification.permission;
+  return [state === 'default' ? act('Turn on notifications', allowPush) : line('Notifications', el('small', {}, state === 'granted' ? 'on' : 'off in iPhone Settings')),
+    ...(pushNote ? [el('p', { class: 'line bad' }, pushNote)] : [])];
+}
+let asked = null;
+/** iOS often opens the app without saying a notification was tapped. One that was sent, still applies and is
+ *  no longer in Notification Centre was tapped, so it is asked then too. Once each. */
+async function checkNudge(tapped = false) {
+  if (!canPush || Notification.permission !== 'granted') return;
+  const { last } = await call('push').catch(() => ({}));
+  if (!last) return;
+  const waiting = tapped ? [] : await (await navigator.serviceWorker.ready).getNotifications({ tag: last.kind });
+  asked ??= await load('asked') ?? 0;
+  if (waiting.length || last.due <= asked) return;
+  asked = last.due;
+  keep('asked', asked);
+  answer(last.kind);
+}
+/** The notification's own buttons, asked in the app instead. */
+function answer(kind) {
+  const s = view();
+  if (!s || !tracking) return;
+  const task = s.tasks.find(t => t.uid === s.current);
+  if (kind === 'break' && s.running) ask({ title: `${s.settings.breakEveryMinutes}m without a break`, message: `Pause for ${s.settings.breakRestMinutes}m, or keep going?`,
+    cancel: 'Keep going', action: 'Take a break', run: () => tap('pause') });
+  if (kind === 'paused' && task && !s.running) ask({ title: `${task.name} is still paused`, message: 'Resume it if you’re working — time isn’t being recorded.',
+    cancel: 'Still on it', action: 'Resume', run: () => tap('start', { task: task.uid }) });
 }
 
 // ---- Settings that only make sense here: the server signs in to Google, not the phone
@@ -417,7 +470,7 @@ let drawn = 0;
   requestAnimationFrame(tick);
 })();
 setInterval(() => { if (!document.hidden) refresh(); }, 10000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); refresh(); registration?.update().catch(() => {}); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); refresh().then(() => checkNudge()); registration?.update().catch(() => {}); } });
 addEventListener('online', refresh);
 
 let registration = null;
@@ -431,4 +484,9 @@ if ('serviceWorker' in navigator) {
 }
 navigator.storage?.persist?.();
 show('tasks');
-refresh();
+const tapped = new URLSearchParams(location.search).has('nudge');
+if (tapped) history.replaceState(null, '', './');
+refresh().then(() => checkNudge(tapped));
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.nudge) refresh().then(() => checkNudge(true)); });
+// A subscription can be replaced or lost without notice, so each launch says where this phone is now.
+if (canPush && Notification.permission === 'granted') subscribe().catch(() => {});

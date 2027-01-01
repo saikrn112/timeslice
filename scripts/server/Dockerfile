@@ -4,6 +4,9 @@ FROM swift:6.2-noble AS build
 LABEL app=timeslice-web
 RUN apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
+# Downloads in their own layer, so only a change of dependencies needs GitHub to be reachable.
+COPY Package.swift .
+RUN swift package resolve
 COPY . .
 RUN swift build -c release --product TimesliceServer
 # A build that breaks the rules the other devices follow never becomes an image, so it never goes live.

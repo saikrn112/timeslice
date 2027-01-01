@@ -521,6 +521,10 @@ install, updates and who gets in). It exists because the installed phone app nee
 - **Metrics are assembled in `WebMetrics.swift` from Core, in the order `MetricsScreen` shows them.** The page only draws.
 - **Search is the one rule written twice.** `web/search.js` is `TaskSearch`, because search must work offline. Change both.
 - **An edit that fails is dropped, not retried** (`WebEdits`): a tag name already taken once would have wedged every tap behind it.
+- **`Nudges.swift` is `NudgeScheduler`, held by the server.** The phone page can't keep a clock, so the server works out the same two
+  notifications and sends them by Web Push. The signing key is made in the data folder and stays there.
+- **iOS often opens the app without firing `notificationclick`** (WebKit bug 268797, still open Dec 2026), and shows no buttons on a web
+  notification. So the page asks the server what was last sent and puts the buttons in an alert.
 - **Service workers don't see Playwright's `extraHTTPHeaders`.** To test in a browser, put a small proxy in front
   that adds `Tailscale-User-Login`, or the worker's own fetches are refused and it silently never installs.
 

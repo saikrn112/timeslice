@@ -289,12 +289,12 @@ export const navButton = (label, run, strong, disabled) => el('button', { type: 
   ...(label === '+' ? { icon: 'plus', 'aria-label': 'Add' } : {}) }, label === '+' ? null : label);
 
 /** An iOS alert: a title, perhaps one field, an action and Cancel. */
-export function ask({ title, message, field, value = '', action, danger, run }) {
+export function ask({ title, message, field, value = '', action, cancel = 'Cancel', danger, run }) {
   const input = field ? el('input', { value, placeholder: field, 'aria-label': field, maxlength: 200, autofocus: true, autocorrect: 'off' }) : null;
   const shut = () => { node.close(); node.remove(); };
   const go = e => { e.preventDefault(); const typed = input?.value.trim(); shut(); if (!field || typed) run(typed); };
   const node = el('dialog', { class: 'alert' }, el('form', { onsubmit: go }, el('h2', {}, title), message ? el('p', {}, message) : null, input,
-    el('div', {}, el('button', { type: 'button', onclick: shut }, 'Cancel'), el('button', { type: 'submit', class: danger ? 'danger' : 'strong' }, action))));
+    el('div', {}, el('button', { type: 'button', onclick: shut }, cancel), el('button', { type: 'submit', class: danger ? 'danger' : 'strong' }, action))));
   node.addEventListener('cancel', e => { e.preventDefault(); shut(); });
   document.body.append(node);
   node.showModal();

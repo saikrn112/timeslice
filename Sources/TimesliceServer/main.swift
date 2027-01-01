@@ -16,10 +16,14 @@ let base = "/timeslice"
 let timer: WebTimer
 let google = GoogleSession(directory: dataDirectory)
 let sync: SyncLoop
+let push: WebPush
+let nudges: Nudges
 do {
     timer = try WebTimer(databaseURL: database)
     sync = try SyncLoop(timer: timer, google: google,
                         folder: env["TIMESLICE_SYNC_FOLDER"].map { URL(fileURLWithPath: $0) })
+    push = try WebPush(directory: dataDirectory)
+    nudges = Nudges(timer: timer, push: push)
 } catch {
     print("[timeslice] couldn't open \(database.path): \(error)")
     exit(1)
@@ -62,6 +66,14 @@ func api(_ request: HTTPRequest, _ path: String) -> HTTPResponse {
         else { return .error(400, "unreadable taps") }
         do { try timer.apply(batch) } catch { return .error(500, message(error)) }
         return state()
+    case ("GET", "/api/push"):
+        struct Answer: Encodable { let key: String, armed: [Nudges.Nudge], last: Nudges.Nudge? }
+        let now = nudges.current
+        return .json(Answer(key: push.publicKey, armed: now.armed, last: now.last))
+    case ("POST", "/api/push"):
+        guard let phone = try? JSONDecoder().decode(WebPush.Subscription.self, from: request.body), push.add(phone)
+        else { return .error(400, "This browser's notifications aren't supported") }
+        return .json(["ok": true])
     case ("GET", "/api/notes"):
         do { return .json(try timer.notes()) } catch { return .error(500, message(error)) }
     case ("GET", "/api/shot"):
@@ -128,4 +140,5 @@ let port = env["TIMESLICE_PORT"].flatMap(UInt16.init) ?? 8790
 if owner.isEmpty { print("[timeslice] TIMESLICE_OWNER is not set, so every request will be refused") }
 print("[timeslice] \(version) on 127.0.0.1:\(port), data in \(dataDirectory.path)")
 sync.start()
+nudges.start()
 do { try server.run(port: port) } catch { print("[timeslice] \(error)"); exit(1) }

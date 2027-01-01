@@ -53,6 +53,7 @@ final class WebTimer: @unchecked Sendable {
         state.label = name.isEmpty ? nil : name
         try store.rememberDevice(id: Self.deviceID, label: label)
     }
+    var selected: (uid: String?, pausedSince: Double?) { (state.currentTask, state.pausedSince) }
     func real(_ uid: String) -> String { state.aliases[uid] ?? uid }
     func alias(_ sent: String, to uid: String?) { if let uid { state.aliases[sent] = uid } }
     func deselect(_ sent: String?) {
