@@ -11,7 +11,7 @@ import TimesliceCore
 final class WebTimer: @unchecked Sendable {
     static let deviceID = "iphone-cloud"
 
-    private let store: IntervalStore
+    let store: IntervalStore
     private let lock = NSRecursiveLock()
     private let stateURL: URL
     private var state: SavedState
@@ -46,7 +46,7 @@ final class WebTimer: @unchecked Sendable {
         state = (try? JSONDecoder().decode(SavedState.self, from: Data(contentsOf: stateURL))) ?? SavedState()
     }
 
-    private func locked<T>(_ body: () throws -> T) rethrows -> T {
+    func locked<T>(_ body: () throws -> T) rethrows -> T {
         lock.lock()
         defer { lock.unlock() }
         return try body()
@@ -59,13 +59,16 @@ final class WebTimer: @unchecked Sendable {
     /// A threshold chosen on another device. Read from the synced row each time rather than through
     /// `AppSettings`, which belongs to the main actor and would seed values of its own: this device has no
     /// opinions to offer. The defaults are `AppSettings`' and only apply until the first sync.
-    private func setting(_ key: String, default fallback: Int) -> Int {
-        ((try? store.settingValue(key)) ?? nil).flatMap { Int($0.value) } ?? fallback
+    func setting<T: LosslessStringConvertible>(_ key: String, default fallback: T) -> T {
+        ((try? store.settingValue(key)) ?? nil).flatMap { T($0.value) } ?? fallback
     }
 
-    private var calendar: Calendar {
+    var calendar: Calendar { calendar(in: state.timeZone) }
+
+    func calendar(in zone: String?) -> Calendar {
         var c = Calendar(identifier: .gregorian)
-        c.timeZone = state.timeZone.flatMap(TimeZone.init(identifier:)) ?? .current
+        c.timeZone = zone.flatMap(TimeZone.init(identifier:)) ?? .current
+        c.firstWeekday = 1      // as the Macs have it; a container's locale has no opinion worth using
         return c
     }
 
@@ -79,6 +82,9 @@ final class WebTimer: @unchecked Sendable {
         /// The task's uid, never a row id.
         var task: String?
         var name: String?
+        /// A recorded block's uid, and the part of it to remove when the day shown cuts it.
+        var interval: String?
+        var from: Double?, to: Double?
     }
 
     struct Batch: Decodable {
@@ -108,6 +114,16 @@ final class WebTimer: @unchecked Sendable {
 
     private func apply(_ tap: Tap, at: Date, now: Date) throws {
         if tap.type == "add" { return try add(tap) }
+        if tap.type == "deleteSession" {
+            // As the installed app does it: a block the day cuts loses only the part shown, because taking
+            // the rest would remove time from a day nobody was looking at. The running block is refused.
+            guard let uid = tap.interval, let id = try store.localID(table: "intervals", uid: uid) else { return }
+            if let from = tap.from, let to = tap.to {
+                _ = try store.deleteIntervalSlice(id: id, from: Date(timeIntervalSince1970: from),
+                                                  to: Date(timeIntervalSince1970: to))
+            } else { _ = try store.deleteInterval(id: id) }
+            return
+        }
         if tap.type == "pause" || tap.type == "stop" {
             let before = try runningUID()
             try TimerReplay.apply(.init(taskID: nil, at: at), to: store, now: now)

@@ -5,7 +5,7 @@
 const VERSION = '__VERSION__';
 // Every app on this address shares one cache store, so the prefix marks which caches are ours to delete.
 const CACHE = `timeslice-${VERSION}`;
-const FILES = ['./', 'app.js', 'style.css', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png'];
+const FILES = ['./', 'app.js', 'ui.js', 'metrics.js', 'style.css', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png'];
 
 self.addEventListener('install', e => e.waitUntil((async () => {
   const cache = await caches.open(CACHE);

@@ -12,6 +12,7 @@ import Darwin
 struct HTTPRequest {
     let method: String
     let path: String
+    let query: [String: String]
     /// Keys lowercased.
     let headers: [String: String]
     let body: Data
@@ -126,8 +127,13 @@ final class HTTPServer: @unchecked Sendable {
             guard n > 0 else { return .failure(.init(status: 400)) }
             body.append(contentsOf: chunk[0..<n])
         }
-        let path = String(start[1].split(separator: "?", omittingEmptySubsequences: false)[0])
-        return .success(HTTPRequest(method: String(start[0]), path: path, headers: headers,
+        let target = start[1].split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        var query: [String: String] = [:]
+        for pair in target.count > 1 ? target[1].split(separator: "&") : [] {
+            let sides = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            query[sides[0]] = sides.count > 1 ? sides[1].removingPercentEncoding ?? "" : ""
+        }
+        return .success(HTTPRequest(method: String(start[0]), path: String(target[0]), query: query, headers: headers,
                                     body: body.prefix(length)))
     }
 

@@ -15,21 +15,22 @@
 </head>
 <body>
 <header>
-  <h1>Timeslice</h1>
-  <div class="scope" role="group" aria-label="Show">
+  <h1 id="heading">Timeslice</h1>
+  <div id="scope" class="scope" role="group" aria-label="Show">
     <button id="scope-today" type="button">Today</button>
     <button id="scope-all" type="button">All Time</button>
   </div>
-  <button id="open-settings" class="icon" type="button" aria-label="Settings">
-    <svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
-    <span id="badge" hidden></span>
-  </button>
 </header>
 <p id="banner" role="status" hidden></p>
 <main>
-  <section id="now" class="card" aria-label="Current task"></section>
-  <div id="list"></div>
+  <div id="tasks">
+    <section id="now" class="card" aria-label="Current task"></section>
+    <div id="list"></div>
+  </div>
+  <div id="metrics" hidden></div>
+  <div id="settings" hidden></div>
 </main>
+<footer id="dock">
 <form id="search">
   <input id="query" type="text" placeholder="Search or add a task" aria-label="Search or add a task"
          autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="go">
@@ -37,6 +38,8 @@
     <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>
   </button>
 </form>
+<nav id="tabs" aria-label="Pages"></nav>
+</footer>
 <dialog id="sheet"></dialog>
 <script src="app.js" type="module"></script>
 </body>

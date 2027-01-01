@@ -81,7 +81,8 @@ public enum BudgetRows {
         tagIDsByTask: [Int64: Set<Int64>],
         intervals: [Interval],
         viewedRange: DateRange,
-        now: Date = Date()
+        now: Date = Date(),
+        calendar: Calendar = .current
     ) -> [Row] {
         // Calendar days in the range being viewed, and how many have begun — feeds the pro-rated
         // figure, which re-reads the same budget at whatever zoom the filter is set to.
@@ -109,7 +110,7 @@ public enum BudgetRows {
             // so it had the same bug until now.
             let anchor = TargetMath.periodAnchor(rangeStart: viewedRange.start,
                                                  rangeEnd: viewedRange.end, now: now)
-            let window = DateRange.resolve(unit: unit, anchor: anchor)
+            let window = DateRange.resolve(unit: unit, anchor: anchor, calendar: calendar)
             let secs = Aggregations.secondsForSubject(
                 target.subject, intervals: intervals, tasks: tasks,
                 tagIDsByTask: tagIDsByTask, range: window, now: now)
@@ -117,7 +118,7 @@ public enum BudgetRows {
             // "today" means today whatever range you're browsing.
             let today = Aggregations.secondsForSubject(
                 target.subject, intervals: intervals, tasks: tasks,
-                tagIDsByTask: tagIDsByTask, range: DateRange.resolve(unit: .day, anchor: now),
+                tagIDsByTask: tagIDsByTask, range: DateRange.resolve(unit: .day, anchor: now, calendar: calendar),
                 now: now)
             // The subject's slice of the RANGE BEING VIEWED, for the share figure. A separate clock
             // from the budget period above, on purpose.
@@ -129,13 +130,13 @@ public enum BudgetRows {
                 target: target, name: name, actualSeconds: secs,
                 rangeStart: window.start, rangeEnd: window.end, now: now,
                 todaySeconds: today, rangeSeconds: inRange,
-                viewedRangeDays: viewedRangeDays)
+                viewedRangeDays: viewedRangeDays, calendar: calendar)
 
             let ids = Aggregations.taskIDs(for: target.subject, tasks: tasks,
                                           tagIDsByTask: tagIDsByTask)
             let spark = ids.isEmpty ? [] : Aggregations.sparkline(
                 intervals: intervals.filter { ids.contains($0.projectID) }, range: viewedRange,
-                now: now)
+                now: now, calendar: calendar)
 
             return Row(progress: progress,
                        colorHex: colorHex(for: target.subject, tasks: tasks, groups: groups, tags: tags),

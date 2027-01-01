@@ -50,6 +50,12 @@ func api(_ request: HTTPRequest, _ path: String) -> HTTPResponse {
     switch (request.method, path) {
     case ("GET", "/api/state"):
         return state()
+    case ("GET", "/api/metrics"):
+        guard let unit = RangeUnit(rawValue: request.query["unit"] ?? "D") else { return .error(400, "unknown range") }
+        do {
+            return .json(try timer.metrics(unit: unit, at: request.query["at"].flatMap(Double.init),
+                                           timeZone: request.query["tz"]))
+        } catch { return .error(500, message(error)) }
     case ("POST", "/api/taps"):
         guard let batch = try? JSONDecoder().decode(WebTimer.Batch.self, from: request.body)
         else { return .error(400, "unreadable taps") }

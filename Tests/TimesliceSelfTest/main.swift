@@ -6324,6 +6324,22 @@ func testBudgetRows() throws {
               "name resolution returns nil for a missing subject")
     }
 
+    do { // the day is the CALLER's. The web server runs in one zone for a phone in another.
+        for t in try store.listTargets() { try store.deleteTarget(id: t.id) }
+        _ = try store.setTarget(subject: .task(a), seconds: 4 * 3600, direction: .atLeast, period: .day)
+        var tokyo = Calendar(identifier: .gregorian)
+        tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        // Alpha's 9:00–11:00 in New York is 22:00–24:00 the same day in Tokyo, where it is already the 12th.
+        func today(_ calendar: Calendar) throws -> TimeInterval {
+            BudgetRows.build(targets: try store.listTargets(), tasks: tasks, groups: groups, tags: tags,
+                             tagIDsByTask: tagIDsByTask, intervals: intervals,
+                             viewedRange: .resolve(unit: .day, anchor: now, calendar: calendar), now: now,
+                             calendar: calendar).first?.progress.actualSeconds ?? -1
+        }
+        check(approx(try today(cal), 2 * 3600, 1), "today in the caller's zone holds the morning's 2h")
+        check(approx(try today(tokyo), 0, 1), "and in Tokyo, where that was yesterday, nothing")
+    }
+
     do { // budget durations are ALWAYS hours — never "1d 16h", which is unreadable as a budget
         check(BudgetRows.duration(40 * 3600) == "40h", "40h stays 40h rather than rolling to days")
         check(BudgetRows.duration(0) == "0", "zero is bare")

@@ -2,14 +2,11 @@
 // moment it happened, shown at once, and sent. The server applies it by the same rules the Mac app uses,
 // and its answer replaces what is on screen. With no connection the queue simply waits.
 
+import { compact, duration, el } from './ui.js';
+import { drawMetrics, forgetMetrics, metricsPage } from './metrics.js';
+
 const VERSION = '__VERSION__';
 const $ = id => document.getElementById(id);
-const SVG = {
-  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M8 5v14l11-7z"/></svg>',
-  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>',
-  stop: '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M7 7h10v10H7z"/></svg>',
-  more: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle class="solid" cx="6" cy="12" r="1.6"/><circle class="solid" cx="12" cy="12" r="1.6"/><circle class="solid" cx="18" cy="12" r="1.6"/></svg>',
-};
 
 // ---- Storage. IndexedDB under our own name: every app on this address shares one origin.
 
@@ -148,6 +145,7 @@ async function refresh() {
       online = true;
       problem = null;
     } while (taps.length);
+    remeasure();
   } catch (error) {
     online = error instanceof Refused;
     problem = online ? error.message : null;
@@ -168,36 +166,6 @@ async function tap(type, extra = {}) {
 }
 
 // ---- Drawing
-
-const two = n => String(n).padStart(2, '0');
-function duration(seconds) {
-  const t = Math.max(0, Math.floor(seconds)), h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60);
-  return h ? `${h}:${two(m)}:${two(t % 60)}` : `${m}:${two(t % 60)}`;
-}
-/** Matches the Mac's `Format.compact`. */
-function compact(seconds) {
-  const t = Math.max(0, Math.round(seconds));
-  if (t < 60) return `${t}s`;
-  const m = Math.floor(t / 60), h = Math.floor(m / 60), d = Math.floor(h / 24);
-  if (m < 60) return `${m}m`;
-  if (h < 24) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
-  return h % 24 ? `${d}d ${h % 24}h` : `${d}d`;
-}
-
-/** Elements, never HTML strings: task names are typed by people. */
-function el(tag, props = {}, ...children) {
-  const node = document.createElement(tag);
-  const { icon, color, ...rest } = props;
-  for (const [key, value] of Object.entries(rest)) {
-    if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
-    else if (key === 'class') node.className = value;
-    else if (value != null && value !== false) node.setAttribute(key, value === true ? '' : value);
-  }
-  if (icon) node.innerHTML = SVG[icon];
-  if (color && /^#[0-9a-f]{3,8}$/i.test(color)) node.style.setProperty('--c', color);
-  node.append(...children.filter(c => c != null));
-  return node;
-}
 
 let ticking = [];
 function live(node, base, from) {
@@ -269,6 +237,44 @@ function matches(s, text) {
     && (!project || t.project?.toLowerCase().includes(project)));
 }
 
+// ---- Pages
+
+const PAGES = { tasks: 'Timeslice', metrics: 'Metrics', settings: 'Settings' };
+let tab = 'tasks';
+$('tabs').append(...Object.keys(PAGES).map(name => el('button', { type: 'button', id: `tab-${name}`, onclick: () => show(name) },
+  el('span', { icon: name }), name === 'tasks' ? 'Tasks' : PAGES[name], name === 'settings' ? el('i', { id: 'badge', hidden: true }) : null)));
+
+const lent = { call, keep, load, tap: (type, extra) => tap(type, extra), canEdit: () => tracking, openSettings: () => show('settings') };
+function show(name) {
+  const again = tab === name;
+  tab = document.body.dataset.tab = name;
+  for (const page of Object.keys(PAGES)) {
+    $(page).hidden = page !== name;
+    if (page === name) $(`tab-${page}`).setAttribute('aria-current', 'page'); else $(`tab-${page}`).removeAttribute('aria-current');
+  }
+  $('heading').textContent = PAGES[name];
+  $('scope').hidden = $('search').hidden = name !== 'tasks';
+  if (!again) scrollTo(0, 0);
+  if (name === 'metrics') metricsPage(lent);
+  if (name === 'settings') $('settings').replaceChildren(...settingsPage());
+  render();
+}
+
+/** What a period's figures depend on. The running block's own seconds aren't here: they always change. */
+const basis = () => JSON.stringify([server?.running, server?.tasks]);
+let measured = null, measuredAt = 0, touching = false;
+addEventListener('touchstart', () => { touching = true; }, { passive: true });
+for (const over of ['touchend', 'touchcancel']) addEventListener(over, e => { touching = e.touches.length > 0; }, { passive: true });
+function remeasure() {
+  const now = basis(), changed = now !== measured;
+  if (changed) forgetMetrics();
+  // Redrawing under a finger would drop its swipe. The next answer is seconds away.
+  if (tab !== 'metrics' || document.hidden || touching || (!changed && Date.now() - measuredAt < 60000)) { if (changed) measuredAt = 0; return; }
+  measured = now;
+  measuredAt = Date.now();
+  metricsPage(lent);
+}
+
 function render() {
   const s = view();
   ticking = [];
@@ -288,6 +294,7 @@ function render() {
   else if (!online) banner.textContent = ['Offline', waiting].filter(Boolean).join(' · ');
   else banner.hidden = true;
   $('badge').hidden = !s || (s.sync.signedIn && !s.sync.error);
+  if (tab !== 'tasks') return;
 
   nowCard(s);
   const list = $('list');
@@ -345,12 +352,11 @@ function taskSheet(uid) {
   ];
 }
 
-function settingsSheet() {
+function settingsPage() {
   const sync = server?.sync;
   const status = !sync ? 'not connected yet' : !sync.signedIn ? 'signed out' : sync.error
     ?? (sync.last ? `synced ${compact(clock() - sync.last)} ago` : 'starting');
   const parts = [
-    el('h2', { tabindex: -1, autofocus: true }, 'Settings'),
     el('dl', {}, el('dt', {}, 'This device'), el('dd', {}, server?.device ?? 'iphone-cloud'),
       el('dt', {}, 'Google Drive'), el('dd', { class: sync?.error || (sync && !sync.signedIn) ? 'bad' : '' }, status),
       el('dt', {}, 'Waiting to send'), el('dd', {}, String(taps.length)),
@@ -370,8 +376,7 @@ function settingsSheet() {
       el('p', {}, '2. Copy that page’s address and paste it here.'), address,
       el('div', { class: 'card' }, el('button', { class: 'act', type: 'button', onclick: () => attempt(async () => {
         await accept(await call('google/finish', { address: address.value }));
-        render();
-        sheet(settingsSheet);
+        show('settings');
       }) }, 'Finish')), note);
   }
   if (!installed) parts.push(el('h3', {}, 'On your iPhone'),
@@ -379,14 +384,12 @@ function settingsSheet() {
   const actions = [];
   if (sync?.signedIn) actions.push(el('button', { class: 'act', type: 'button', onclick: async () => {
     await call('sync', {}).catch(() => {});
-    setTimeout(refresh, 3000);
-    shut();
+    setTimeout(async () => { await refresh(); if (tab === 'settings') show('settings'); }, 3000);
   } }, 'Sync now'));
   if (tracking && !installed) actions.push(el('button', { class: 'act', type: 'button', onclick: async () => {
-    tracking = false; await keep('tracking', false); shut(); render();
+    tracking = false; await keep('tracking', false); show('settings');
   } }, 'Make this browser view only'));
-  actions.push(el('button', { class: 'act', type: 'button', onclick: shut }, 'Close'));
-  parts.push(el('h3', {}), el('div', { class: 'card' }, ...actions));
+  if (actions.length) parts.push(el('h3', {}), el('div', { class: 'card' }, ...actions));
   return parts;
 }
 
@@ -394,7 +397,6 @@ function settingsSheet() {
 
 $('scope-today').onclick = () => { scope = 'today'; render(); };
 $('scope-all').onclick = () => { scope = 'all'; render(); };
-$('open-settings').onclick = () => sheet(settingsSheet);
 $('query').oninput = render;
 $('clear').onclick = () => { $('query').value = ''; render(); };
 $('search').onsubmit = e => {
@@ -423,5 +425,5 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { registration = r; r.update().catch(() => {}); }).catch(() => {});
 }
 navigator.storage?.persist?.();
-render();
+show('tasks');
 refresh();

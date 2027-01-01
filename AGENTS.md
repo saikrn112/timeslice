@@ -516,6 +516,9 @@ install, updates and who gets in). It exists because the installed phone app nee
   itself passes an explicit calendar in the phone's zone everywhere, and must keep doing so.
 - **A tap is an event with a time, never a command.** The phone queues taps offline, so everything goes through
   `TimerReplay`, including live taps. Don't add an endpoint that acts "now".
+- **The web version matches the iPhone app, same to same** (owner's rule): layout, wording, timing and settings come from
+  `ios/Timeslice/`. Don't improve on it here; where a web page can't match, ask the owner.
+- **Metrics are assembled in `WebMetrics.swift` from Core, in the order `MetricsScreen` shows them.** The page only draws.
 - **Service workers don't see Playwright's `extraHTTPHeaders`.** To test in a browser, put a small proxy in front
   that adds `Tailscale-User-Login`, or the worker's own fetches are refused and it silently never installs.
 
