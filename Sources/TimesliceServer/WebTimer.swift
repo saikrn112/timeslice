@@ -32,6 +32,8 @@ final class WebTimer: @unchecked Sendable {
         var applied: [String] = []
         /// A task "added" offline that turned out to exist already: the phone's id for it → the real one.
         var aliases: [String: String] = [:]
+        /// What this device calls itself, when renamed in Settings.
+        var label: String?
     }
 
     init(databaseURL: URL) throws {
@@ -41,9 +43,22 @@ final class WebTimer: @unchecked Sendable {
         try Self.deviceID.write(to: directory.appendingPathComponent("device-id"), atomically: true, encoding: .utf8)
         store = try IntervalStore(databaseURL: databaseURL)
         try store.migrateIfNeeded()
-        try store.rememberDevice(id: Self.deviceID, label: Self.deviceID)
         stateURL = databaseURL.deletingLastPathComponent().appendingPathComponent("web-state.json")
         state = (try? JSONDecoder().decode(SavedState.self, from: Data(contentsOf: stateURL))) ?? SavedState()
+        try store.rememberDevice(id: Self.deviceID, label: label)
+    }
+
+    private var label: String { state.label ?? Self.deviceID }
+    func rename(device name: String) throws {
+        state.label = name.isEmpty ? nil : name
+        try store.rememberDevice(id: Self.deviceID, label: label)
+    }
+    func real(_ uid: String) -> String { state.aliases[uid] ?? uid }
+    func alias(_ sent: String, to uid: String?) { if let uid { state.aliases[sent] = uid } }
+    func deselect(_ sent: String?) {
+        guard let sent, state.currentTask == real(sent) else { return }
+        state.currentTask = nil
+        state.pausedSince = nil
     }
 
     func locked<T>(_ body: () throws -> T) rethrows -> T {
@@ -85,6 +100,9 @@ final class WebTimer: @unchecked Sendable {
         /// A recorded block's uid, and the part of it to remove when the day shown cuts it.
         var interval: String?
         var from: Double?, to: Double?
+        /// For the edits in `WebEdits`.
+        var project: String?, tag: String?, note: String?, key: String?, value: String?
+        var on: Bool?, seconds: Double?
     }
 
     struct Batch: Decodable {
@@ -94,11 +112,18 @@ final class WebTimer: @unchecked Sendable {
         var timeZone: String?
     }
 
+    /// The phone says where it is on every request, so after a flight "today" is right before the first tap.
+    func travel(to zone: String?) {
+        locked {
+            guard let zone, zone != state.timeZone, TimeZone(identifier: zone) != nil else { return }
+            state.timeZone = zone
+            save()
+        }
+    }
+
     func apply(_ batch: Batch, now: Date = Date()) throws {
         try locked {
-            if let zone = batch.timeZone, zone != state.timeZone, TimeZone(identifier: zone) != nil {
-                state.timeZone = zone
-            }
+            travel(to: batch.timeZone)
             // Under five seconds is ordinary network delay; correcting for it would only add jitter.
             let skew = now.timeIntervalSince1970 - batch.clientNow
             let correction = abs(skew) > 5 ? skew : 0
@@ -113,6 +138,13 @@ final class WebTimer: @unchecked Sendable {
     }
 
     private func apply(_ tap: Tap, at: Date, now: Date) throws {
+        do {
+            if try applyEdit(tap, at: at, now: now) { return }
+        } catch {
+            // Say a name already taken. Dropping it beats wedging every tap queued behind it.
+            print("[timeslice] \(tap.type) not applied: \(error)")
+            return
+        }
         if tap.type == "add" { return try add(tap) }
         if tap.type == "deleteSession" {
             // As the installed app does it: a block the day cuts loses only the part shown, because taking
@@ -138,7 +170,7 @@ final class WebTimer: @unchecked Sendable {
         }
         // An unknown task is one deleted on another device meanwhile. Ignoring it beats failing the whole
         // queue, which would wedge every later tap behind it.
-        guard let sent = tap.task, let id = try store.localID(table: "projects", uid: state.aliases[sent] ?? sent)
+        guard let sent = tap.task, let id = try store.localID(table: "projects", uid: real(sent))
         else { return }
         let before = try runningUID()
         switch tap.type {
@@ -150,10 +182,7 @@ final class WebTimer: @unchecked Sendable {
             }
             if tap.type == "finish" { try store.setProjectFinished(id: id, finished: true, at: at) }
             else { try store.setProjectArchived(id: id, archived: true) }
-            if state.currentTask == (state.aliases[sent] ?? sent) {
-                state.currentTask = nil
-                state.pausedSince = nil
-            }
+            deselect(sent)
             return
         case "unfinish": try store.setProjectFinished(id: id, finished: false)
         case "unarchive": try store.setProjectArchived(id: id, archived: false)
@@ -214,8 +243,13 @@ final class WebTimer: @unchecked Sendable {
             let uid: String, name: String, color: String
             let project: String?
             let finished: Bool, archived: Bool
-            /// Untouched long enough that Today hides it.
-            let quiet: Bool
+            /// Its project's uid, and its own colour, which only shows in Inbox.
+            let projectID: String?, own: String
+            /// Untouched long enough that Today hides it, and for how many days (-1 is never tracked).
+            let quiet: Bool, quietDays: Int
+            /// Finished before today, so off the phone's list altogether.
+            let past: Bool
+            let last: Double?
             /// Closed time only, in seconds. The running row's live time is added on the phone.
             let today: Double, total: Double
             /// "work" when another device is on it now.
@@ -232,6 +266,9 @@ final class WebTimer: @unchecked Sendable {
             let last: Double?
             let error: String?
         }
+        struct Group: Encodable { let uid: String, name: String, color: String, tags: [String] }
+        struct Label: Encodable { let uid: String, name: String, color: String }
+        struct Device: Encodable { let id: String, label: String }
         let now: Double
         let version: String
         let device: String
@@ -240,7 +277,10 @@ final class WebTimer: @unchecked Sendable {
         let current: String?
         let pausedSince: Double?
         let takenOverBy: String?
-        let tasks: [Task]
+        let tasks: [Task], groups: [Group], tags: [Label], devices: [Device]
+        let settings: Settings
+        let palette: [String]
+        let openNotes: Int
         let sync: Sync
     }
 
@@ -251,6 +291,9 @@ final class WebTimer: @unchecked Sendable {
             let all = try store.listProjects(includeArchived: true)
             let groups = try store.listTaskProjects()
             let groupName = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0.name) })
+            let groupUID = try Dictionary(uniqueKeysWithValues: groups.map { ($0.id, try store.uid(table: "task_projects", id: $0.id) ?? "") })
+            let tags = try store.listTags()
+            let tagUID = try Dictionary(uniqueKeysWithValues: tags.map { ($0.id, try store.uid(table: "tags", id: $0.id) ?? "") })
             let intervals = try store.intervals()
             let closed = intervals.filter { !$0.isRunning }
             func seconds(_ totals: [ProjectTotal]) -> [Int64: Double] {
@@ -277,7 +320,6 @@ final class WebTimer: @unchecked Sendable {
             let open = try store.openInterval()
             let current = try open?.projectID
                 ?? state.currentTask.flatMap { try store.localID(table: "projects", uid: $0) }
-            // Yesterday's finished tasks leave Today but stay in All Time, so the phone needs both.
             let ordered = TaskOrdering.recencyOrdered(display: all.filter { !$0.archived },
                                                       lastActivity: activity, current: current)
             let tasks = try (ordered + all.filter(\.archived)).compactMap { t -> Snapshot.Task? in
@@ -286,7 +328,11 @@ final class WebTimer: @unchecked Sendable {
                              color: Palette.displayColorHex(for: t, groups: groups, allTasks: all),
                              project: t.taskProjectID.flatMap { groupName[$0] },
                              finished: t.finished, archived: t.archived,
-                             quiet: quiet.contains(t.id) || !t.showsInToday(now: now, calendar: calendar),
+                             projectID: t.taskProjectID.flatMap { groupUID[$0] }, own: t.colorHex,
+                             quiet: quiet.contains(t.id),
+                             quietDays: Dormancy.daysSince(activity[t.id], now: now, calendar: calendar) ?? -1,
+                             past: !t.showsInToday(now: now, calendar: calendar),
+                             last: activity[t.id]?.timeIntervalSince1970,
                              today: today[t.id] ?? 0, total: total[t.id] ?? 0,
                              elsewhere: elsewhere?.projectID == t.id ? elsewhere.map { label($0.deviceID) } : nil)
             }
@@ -296,12 +342,21 @@ final class WebTimer: @unchecked Sendable {
                 return .init(task: uid, from: max(o.start, dayStart).timeIntervalSince1970,
                              since: (try store.openSessionStart() ?? o.start).timeIntervalSince1970)
             }
-            return Snapshot(now: now.timeIntervalSince1970, version: version, device: Self.deviceID,
+            return Snapshot(now: now.timeIntervalSince1970, version: version, device: label(Self.deviceID),
                             dayStart: dayStart.timeIntervalSince1970, running: running,
                             current: try current.flatMap { try store.uid(table: "projects", id: $0) },
                             pausedSince: running == nil ? state.pausedSince : nil,
                             takenOverBy: running == nil ? state.takenOverBy.map(label) : nil,
-                            tasks: tasks, sync: sync)
+                            tasks: tasks,
+                            groups: try groups.map { g in
+                                .init(uid: groupUID[g.id] ?? "", name: g.name, color: g.colorHex,
+                                      tags: try store.tagIDs(for: .project(g.id)).compactMap { tagUID[$0] })
+                            },
+                            tags: tags.map { .init(uid: tagUID[$0.id] ?? "", name: $0.name, color: $0.colorHex) },
+                            devices: labels.sorted { $0.key < $1.key }
+                                .map { .init(id: $0.key, label: $0.value.isEmpty ? $0.key : $0.value) },
+                            settings: settings, palette: Palette.colors,
+                            openNotes: try store.listFeedback(includeResolved: false).count, sync: sync)
         }
     }
 
@@ -315,7 +370,7 @@ final class WebTimer: @unchecked Sendable {
     func payload() throws -> SyncPayload {
         try locked {
             _ = try store.rollOpenInterval(chunkSeconds: TimeInterval(setting("deepBlockMinutes", default: 25) * 60))
-            return try SyncEngine(store: store, deviceID: Self.deviceID, deviceLabel: Self.deviceID).buildPayload()
+            return try SyncEngine(store: store, deviceID: Self.deviceID, deviceLabel: label).buildPayload()
         }
     }
 

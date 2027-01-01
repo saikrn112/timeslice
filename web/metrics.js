@@ -1,7 +1,7 @@
 // The Metrics tab, laid out and worded as `MetricsScreen` in the installed app. The server sends every figure,
 // computed by the Mac's own code; this file only draws them.
 
-import { compact, el, ring, rings, svg, swipeable, two } from './ui.js';
+import { budgeted as hm, compact, el, ring, rings, svg, swipeable, two } from './ui.js';
 
 const UNITS = ['D', 'W', 'M', '6M', 'Y', 'All'];
 const DEVICE = ['#5E9CFF', '#C58AF9', '#4DD6A8', '#F2A65A', '#9AA5B1'];
@@ -16,14 +16,6 @@ const seen = new Map();
 
 const hours = s => { const h = s / 3600; return `${h >= 10 ? h.toFixed(0) : h.toFixed(1)}h`; };
 const percent = f => `${Math.round(f * 100)}%`;
-/** `BudgetRows.duration`: hours and minutes, never days. */
-function hm(seconds) {
-  const t = Math.round(seconds);
-  if (t <= 0) return '0';
-  if (t < 60) return `${t}s`;
-  const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60);
-  return !h ? `${m}m` : h >= 100 || !m ? `${h}h` : `${h}h ${m}m`;
-}
 const date = s => new Date(s * 1000);
 const say = (d, options) => new Intl.DateTimeFormat('en-US', options).format(d);
 const midnight = days => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + days); return d.getTime() / 1000; };

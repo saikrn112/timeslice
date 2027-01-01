@@ -78,6 +78,11 @@ actor GoogleSession {
         }
     }
 
+    func signOut() {
+        try? FileManager.default.removeItem(at: tokenURL)
+        access = nil
+    }
+
     /// Drive said 401: get a fresh access token next time.
     func dropAccess() { access = nil }
 

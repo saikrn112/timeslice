@@ -49,6 +49,7 @@ func message(_ error: Error) -> String { (error as? LocalizedError)?.errorDescri
 func api(_ request: HTTPRequest, _ path: String) -> HTTPResponse {
     switch (request.method, path) {
     case ("GET", "/api/state"):
+        timer.travel(to: request.query["tz"])
         return state()
     case ("GET", "/api/metrics"):
         guard let unit = RangeUnit(rawValue: request.query["unit"] ?? "D") else { return .error(400, "unknown range") }
@@ -60,6 +61,14 @@ func api(_ request: HTTPRequest, _ path: String) -> HTTPResponse {
         guard let batch = try? JSONDecoder().decode(WebTimer.Batch.self, from: request.body)
         else { return .error(400, "unreadable taps") }
         do { try timer.apply(batch) } catch { return .error(500, message(error)) }
+        return state()
+    case ("GET", "/api/notes"):
+        do { return .json(try timer.notes()) } catch { return .error(500, message(error)) }
+    case ("GET", "/api/shot"):
+        guard let data = timer.shot(request.query["uid"] ?? "") else { return .error(404, "not found") }
+        return HTTPResponse(type: "image/png", body: data, headers: ["Cache-Control": "private, max-age=31536000, immutable"])
+    case ("POST", "/api/google/signout"):
+        _ = wait { await google.signOut() }
         return state()
     case ("POST", "/api/sync"):
         sync.kick()

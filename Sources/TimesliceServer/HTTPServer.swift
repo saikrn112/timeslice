@@ -5,7 +5,7 @@ import Glibc
 import Darwin
 #endif
 
-/// A deliberately small HTTP/1.1 server: one request per connection, bodies up to 1 MB.
+/// A deliberately small HTTP/1.1 server: one request per connection, bodies up to 12 MB, for a screenshot on a note.
 ///
 /// Hand-rolled to keep the package free of dependencies, and safe to keep this small because it never
 /// faces a network. It binds to loopback, and Tailscale Serve in front does TLS and identity.
@@ -120,7 +120,7 @@ final class HTTPServer: @unchecked Sendable {
         }
         guard headers["transfer-encoding"] == nil else { return .failure(.init(status: 411)) }
         let length = Int(headers["content-length"] ?? "0") ?? -1
-        guard length >= 0, length <= 1_048_576 else { return .failure(.init(status: 413)) }
+        guard length >= 0, length <= 12_582_912 else { return .failure(.init(status: 413)) }
         var body = Data(data[headEnd.upperBound...])
         while body.count < length {
             let n = recv(fd, &chunk, chunk.count, 0)
@@ -145,7 +145,7 @@ final class HTTPServer: @unchecked Sendable {
         headers["X-Content-Type-Options"] = "nosniff"
         headers["Referrer-Policy"] = "same-origin"
         headers["Content-Security-Policy"] =
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'"
+            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'"
         var out = Data("HTTP/1.1 \(response.status) \(Self.reason(response.status))\r\n".utf8)
         for (key, value) in headers { out.append(Data("\(key): \(value)\r\n".utf8)) }
         out.append(Data("\r\n".utf8))

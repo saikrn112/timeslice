@@ -2,7 +2,10 @@
 // moment it happened, shown at once, and sent. The server applies it by the same rules the Mac app uses,
 // and its answer replaces what is on screen. With no connection the queue simply waits.
 
-import { compact, duration, el } from './ui.js';
+import { act, ask, compact, el, group, holdable, line, pullable, redrawSheets, sheet, sheetOpen, stopwatch, swipeable, typing } from './ui.js';
+import { parse, rank, search } from './search.js';
+import { settingsSections, taskSheet } from './sheets.js';
+import { drawFeedback, fetchNotes, openChange } from './feedback.js';
 import { drawMetrics, forgetMetrics, metricsPage } from './metrics.js';
 
 const VERSION = '__VERSION__';
@@ -41,6 +44,24 @@ let tracking = await load('tracking') ?? installed;
 
 const clock = () => Date.now() / 1000 + skew;
 
+/** The changes that aren't the timer. True when `tap` was one. */
+function edit(s, tap) {
+  const task = s.tasks.find(t => t.uid === tap.task), home = s.groups.find(g => g.uid === tap.project), tag = s.tags.find(t => t.uid === tap.tag);
+  switch (tap.type) {
+    case 'setting': s.settings[tap.key] = Number(tap.value); return true;
+    case 'deviceLabel': s.device = tap.name || 'iphone-cloud'; for (const d of s.devices) if (d.id === 'iphone-cloud') d.label = s.device; return true;
+    case 'setColor': if (task) { task.own = tap.value; if (!task.projectID) task.color = tap.value; } return true;
+    case 'setGroup': if (task) { task.projectID = home?.uid ?? null; task.project = home?.name ?? null; task.color = home?.color ?? task.own; } return true;
+    case 'addGroup': if (!home) s.groups.push({ uid: tap.project, name: tap.name, color: s.palette[s.groups.length % s.palette.length], tags: [] }); return true;
+    case 'addTag': if (!tag) s.tags.push({ uid: tap.tag, name: tap.name, color: s.palette[s.tags.length % s.palette.length] }); return true;
+    case 'renameTag': if (tag) tag.name = tap.name; return true;
+    case 'deleteTag': s.tags = s.tags.filter(t => t !== tag); for (const g of s.groups) g.tags = g.tags.filter(t => t !== tap.tag); return true;
+    case 'tagProject': if (home) home.tags = [...home.tags.filter(t => t !== tap.tag), ...(tap.on ? [tap.tag] : [])]; return true;
+    case 'setTarget': case 'deleteSession': case 'addNote': case 'editNote': case 'tagNote': case 'resolveNote': case 'deleteNote': case 'addShot': case 'deleteShot': return true;
+  }
+  return false;
+}
+
 /** What the screen shows: the last answer with the waiting taps played on top. */
 function view() {
   if (!server) return null;
@@ -64,11 +85,12 @@ function view() {
   for (const tap of taps) {
     const at = tap.at + skew;
     if (tap.type === 'add') {
-      const [name, project] = tap.name.split(/(?:^|\s)\/(?=\S)/);
-      if (!find(tap.task)) s.tasks.unshift({ uid: tap.task, name: name.trim(), project: project?.trim() ?? null,
-        color: '#8E8E93', finished: false, archived: false, quiet: false, today: 0, total: 0, elsewhere: null });
+      const { name, token } = parse(tap.name), home = token && s.groups.find(g => g.name.toLowerCase() === token.toLowerCase());
+      if (!find(tap.task)) s.tasks.unshift({ uid: tap.task, name, project: home?.name ?? (token || null), projectID: home?.uid ?? null,
+        color: home?.color ?? '#8E8E93', own: '#8E8E93', finished: false, archived: false, quiet: false, quietDays: -1, past: false, last: at, today: 0, total: 0, elsewhere: null });
       continue;
     }
+    if (edit(s, tap)) continue;
     if (tap.type === 'pause' || tap.type === 'stop') {
       settle(at);
       if (tap.type === 'stop') { s.current = null; s.pausedSince = null; }
@@ -85,6 +107,10 @@ function view() {
       s.pausedSince = s.takenOverBy = null;
       task.quiet = false;
       s.tasks = [task, ...s.tasks.filter(t => t !== task)];
+    } else if (tap.type === 'delete') {
+      if (s.running?.task === tap.task) s.running = null;
+      if (s.current === tap.task) s.current = null;
+      s.tasks = s.tasks.filter(t => t !== task);
     } else if (tap.type === 'finish' || tap.type === 'archive') {
       if (s.running?.task === tap.task) settle(at);
       if (s.current === tap.task) s.current = null;
@@ -98,11 +124,13 @@ function view() {
 
 // ---- Talking to the server
 
+const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 class Refused extends Error {}
 
-async function call(path, body) {
+async function call(path, body, patience = 10000) {
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), 10000);
+  const timer = setTimeout(() => abort.abort(), patience);
   try {
     const response = await fetch(`api/${path}`, {
       method: body ? 'POST' : 'GET', signal: abort.signal, cache: 'no-store',
@@ -132,11 +160,13 @@ async function refresh() {
   sending = true;
   try {
     do {
-      const batch = [...taps];
+      // A picture goes with what came before it and nothing after, so a slow one holds up no more than it must.
+      const shot = taps.findIndex(t => t.type === 'addShot');
+      const batch = shot < 0 ? [...taps] : taps.slice(0, shot + 1);
       const answer = batch.length
         ? await call('taps', { taps: batch, clientNow: Date.now() / 1000,
-                               timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
-        : await call('state');
+                               timeZone: zone() }, shot < 0 ? 10000 : 90000)
+        : await call(`state?tz=${encodeURIComponent(zone())}`);
       // Forget the taps only now that the server has them. If the reply had been lost they would be sent
       // again, and the server recognises repeats by id.
       for (const tap of batch) await store('taps', 'readwrite', s => s.delete(tap.seq));
@@ -146,12 +176,13 @@ async function refresh() {
       problem = null;
     } while (taps.length);
     remeasure();
+    if (tab === 'feedback') fetchNotes(lent);
   } catch (error) {
     online = error instanceof Refused;
     problem = online ? error.message : null;
   } finally {
     sending = false;
-    render();
+    settle();
   }
 }
 
@@ -169,82 +200,82 @@ async function tap(type, extra = {}) {
 
 let ticking = [];
 function live(node, base, from) {
-  const draw = () => { node.textContent = duration(base + clock() - from); };
+  const draw = () => { node.textContent = stopwatch(base + clock() - from); };
   node.classList.add('live');
   draw();
   ticking.push(draw);
   return node;
 }
 
+/** Start a task, or pause it when it is the one running. */
+const toggle = uid => view()?.running?.task === uid ? tap('pause') : tap('start', { task: uid });
+/** The phone's list: nothing archived, and nothing finished before today. */
+const listed = s => s.tasks.filter(t => !t.archived && !t.past);
+
 function nowCard(s) {
-  const task = s?.tasks.find(t => t.uid === s.current);
-  const running = s?.running && s.running.task === task?.uid ? s.running : null;
-  const time = el('div', { class: 'clock' }, task ? compact(task.today) : '0m');
-  if (running) live(time, task.today, running.from);
+  const task = s.tasks.find(t => t.uid === s.current), running = s.running;
+  const time = el('div', { class: task ? 'clock' : 'clock none' }, task ? compact(task.today) : '—');
+  if (running && task) live(time, task.today, running.from);
   const taken = !running && task && s.takenOverBy;
-  const note = running ? 'tracking · today' : !task ? 'tap a task to start'
-    : taken ? `paused · ${s.takenOverBy} took over` : 'paused · today';
   $('now').replaceChildren(
     el('div', { class: 'what' },
-      el('div', { class: 'name' }, el('span', { class: 'dot', color: task?.color }),
-        el('span', { class: 'clip' }, task?.name ?? 'Nothing running')),
-      time, el('div', { class: taken ? 'note taken' : 'note' }, note)),
-    ...(task && tracking ? [
-      el('button', { class: 'round stop', type: 'button', icon: 'stop', 'aria-label': 'Stop tracking', onclick: () => tap('stop') }),
-      running
-        ? el('button', { class: 'round pause', type: 'button', icon: 'pause', 'aria-label': `Pause ${task.name}`, onclick: () => tap('pause') })
-        : el('button', { class: 'round', type: 'button', icon: 'play', 'aria-label': `Resume ${task.name}`, onclick: () => tap('start', { task: task.uid }) }),
+      el('div', { class: 'name' }, el('span', { class: 'dot', color: task?.color }), el('span', { class: 'clip' }, task?.name ?? 'Nothing running')),
+      time, el('div', { class: taken ? 'note taken' : 'note' }, taken ? `paused · ${s.takenOverBy} took over`
+        : running ? 'tracking · today' : task ? 'paused · today' : 'tap Start')),
+    ...(tracking ? [
+      task ? el('button', { class: 'round stop', type: 'button', icon: 'stop', 'aria-label': 'Stop tracking', onclick: () => tap('stop') }) : '',
+      el('button', { class: running ? 'round pause' : 'round', type: 'button', icon: running ? 'pause' : 'play', 'aria-label': running ? 'Pause timer' : 'Start timer',
+        onclick: () => { const uid = s.current ?? listed(s)[0]?.uid; if (uid) toggle(uid); } }),
     ] : []));
 }
 
 function row(s, task) {
   const running = s.running?.task === task.uid ? s.running : null;
   const seconds = scope === 'today' ? task.today : task.total;
-  const time = el('time', { class: seconds ? '' : 'zero' }, compact(seconds));
+  const time = el('time', { class: seconds > 0 ? '' : 'zero' }, compact(seconds));
   if (running && scope === 'today') live(time, task.today, running.from);
-  const under = task.elsewhere ? el('small', { class: 'clip elsewhere' }, `running on ${task.elsewhere}`)
-    : task.project ? el('small', { class: 'clip' }, task.project) : null;
-  const classes = ['row', running && 'running', s.current === task.uid && 'current',
-                   task.finished && 'finished', task.archived && 'archived'].filter(Boolean).join(' ');
-  return el('div', { class: classes, color: task.color },
-    el('button', { class: 'go', type: 'button', disabled: !tracking || task.archived,
-      'aria-label': `${running ? 'Pause' : 'Start'} ${task.name}`,
-      onclick: () => {
-        $('query').value = '';
-        if (running) return tap('pause');
-        if (task.finished) return sheet(() => taskSheet(task.uid));   // resuming a done task is deliberate
-        tap('start', { task: task.uid });
-      } },
+  const classes = ['row', running && 'running', s.current === task.uid && 'current', task.finished && 'finished', task.quiet && !task.finished && 'quiet'];
+  const body = el('div', { class: classes.filter(Boolean).join(' '), color: task.color, 'data-task': task.uid, 'data-project': task.projectID ?? 'inbox' },
+    el('button', { class: 'go', type: 'button', disabled: !tracking, 'aria-label': `${running ? 'Pause' : 'Start'} ${task.name}`, onclick: () => toggle(task.uid) },
       el('span', { class: 'dot' }),
-      el('span', { class: 'names' }, el('span', { class: 'clip', style: 'display:block' }, task.name), under),
-      time),
-    tracking ? el('button', { class: 'icon', type: 'button', icon: 'more', 'aria-label': `Options for ${task.name}`,
-      onclick: () => sheet(() => taskSheet(task.uid)) }) : null);
+      el('span', { class: 'names' }, el('span', { class: 'clip' }, task.name),
+        task.elsewhere ? el('small', { class: 'clip elsewhere' }, `running on ${task.elsewhere}`) : task.project ? el('small', { class: 'clip' }, task.project) : null),
+      task.quiet && !task.finished ? el('span', { class: 'moon', icon: 'moon', role: 'img', 'aria-label': task.quietDays >= 0 ? `Quiet for ${task.quietDays} days` : 'Never tracked' }) : null,
+      el('span', { class: 'gap' }), time),
+    task.finished || !tracking ? null : el('button', { class: running ? 'toggle on' : 'toggle', type: 'button', tabindex: -1, 'aria-hidden': true,
+      icon: running ? 'toggleOn' : 'toggleOff', onclick: () => toggle(task.uid) }));
+  if (!tracking) return el('div', { class: 'swipe' }, body);
+  holdable(body, {
+    menu: () => [{ label: 'Details', icon: 'info', run: () => taskSheet(lent, task.uid) }],
+    ghost: () => el('div', {}, el('span', { class: 'dot', color: task.color }), task.name),
+    over: target => { for (const other of $('list').querySelectorAll('[data-project]')) other.classList.toggle('drop', Boolean(target) && other.dataset.project === target.dataset.project); },
+    drop: target => { if (target.dataset.task !== task.uid && target.dataset.project !== (task.projectID ?? 'inbox')) tap('setGroup', { task: task.uid, ...(target.dataset.project === 'inbox' ? {} : { project: target.dataset.project }) }); },
+  });
+  // The first action sits at the outer edge, as in `swipeActions`.
+  return swipeable(body, [
+    { kind: 'archive', icon: 'archive', label: 'Archive', run: () => tap('archive', { task: task.uid }) },
+    { kind: 'done', icon: task.finished ? 'undo' : 'check', label: task.finished ? 'Mark unfinished' : 'Mark finished', run: () => tap(task.finished ? 'unfinish' : 'finish', { task: task.uid }) },
+  ]);
 }
 
-const card = rows => rows.length ? el('div', { class: 'card' }, ...rows) : null;
-
+const clearSearch = () => { $('query').value = ''; $('query').blur(); render(); };
 function createFrom(text) {
+  if (!parse(text).name) return;
   const task = crypto.randomUUID();
-  $('query').value = '';
-  $('query').blur();
+  clearSearch();
   tap('add', { task, name: text }).then(() => tap('start', { task }));
-}
-
-function matches(s, text) {
-  const [name, project] = text.toLowerCase().split(/(?:^|\s)\/(?=\S)/).map(x => x.trim());
-  return s.tasks.filter(t => (t.name.toLowerCase().includes(name) || (!project && t.project?.toLowerCase().includes(name)))
-    && (!project || t.project?.toLowerCase().includes(project)));
 }
 
 // ---- Pages
 
-const PAGES = { tasks: 'Timeslice', metrics: 'Metrics', settings: 'Settings' };
+const PAGES = { tasks: 'Timeslice', metrics: 'Metrics', feedback: 'Feedback', settings: 'Settings' };
 let tab = 'tasks';
 $('tabs').append(...Object.keys(PAGES).map(name => el('button', { type: 'button', id: `tab-${name}`, onclick: () => show(name) },
-  el('span', { icon: name }), name === 'tasks' ? 'Tasks' : PAGES[name], name === 'settings' ? el('i', { id: 'badge', hidden: true }) : null)));
+  el('span', { icon: name }), name === 'tasks' ? 'Tasks' : PAGES[name], name === 'feedback' ? el('i', { id: 'badge', hidden: true }) : null)));
 
-const lent = { call, keep, load, tap: (type, extra) => tap(type, extra), canEdit: () => tracking, openSettings: () => show('settings') };
+const lent = { call, keep, load, tap: (type, extra) => tap(type, extra), view, taps: () => taps, tab: () => tab, sheet, canEdit: () => tracking,
+  syncSections, nudgeFoot: () => null, nudgeRows: () => [],
+  openSettings: () => sheet(shut => ({ title: 'Settings', right: el('button', { type: 'button', class: 'nav-button strong', onclick: shut }, 'Done'), body: settingsSections(lent) })) };
 function show(name) {
   const again = tab === name;
   tab = document.body.dataset.tab = name;
@@ -256,7 +287,7 @@ function show(name) {
   $('scope').hidden = $('search').hidden = name !== 'tasks';
   if (!again) scrollTo(0, 0);
   if (name === 'metrics') metricsPage(lent);
-  if (name === 'settings') $('settings').replaceChildren(...settingsPage());
+  if (name === 'feedback') fetchNotes(lent);
   render();
 }
 
@@ -275,142 +306,116 @@ function remeasure() {
   metricsPage(lent);
 }
 
+/** Draw after an answer, unless that would pull a row out from under a finger or close an open swipe. */
+let owed = false;
+function settle() {
+  owed = touching || Boolean(document.querySelector('.swipe.open, .swipe.dragging, .menu-layer, .ghost'));
+  if (!owed) render();
+}
+addEventListener('touchend', () => setTimeout(() => { if (owed) settle(); }, 400), { passive: true });
+
 function render() {
   const s = view();
   ticking = [];
-  $('scope-today').setAttribute('aria-pressed', scope === 'today');
-  $('scope-all').setAttribute('aria-pressed', scope === 'all');
+  $('scope-now').value = scope;
+  $('scope-name').textContent = scope === 'today' ? 'Today' : 'All Time';
   const text = $('query').value.trim();
-  $('clear').hidden = !text;
-  $('now').hidden = Boolean(text);
+  $('clear').hidden = !$('query').value;
 
   const banner = $('banner');
   const waiting = taps.length ? `${taps.length} change${taps.length > 1 ? 's' : ''} waiting` : null;
+  const trouble = s && !s.sync.signedIn ? 'Google Drive is signed out. See Settings.' : null;
   banner.hidden = false;
   if (!tracking) banner.replaceChildren('View only. ', el('button', { type: 'button', onclick: async () => {
     tracking = true; await keep('tracking', true); render();
   } }, 'Track time from here'));
   else if (problem) banner.textContent = [problem, waiting].filter(Boolean).join(' · ');
   else if (!online) banner.textContent = ['Offline', waiting].filter(Boolean).join(' · ');
+  else if (trouble) banner.textContent = trouble;
   else banner.hidden = true;
-  $('badge').hidden = !s || (s.sync.signedIn && !s.sync.error);
+  const notes = Math.max(0, (s?.openNotes ?? 0) + openChange(taps));
+  $('badge').textContent = notes;
+  $('badge').hidden = !notes;
+  redrawSheets();
+  if (tab === 'feedback') return drawFeedback(lent);
+  if (tab === 'settings') { if (!typing($('settings'))) $('settings').replaceChildren(...settingsSections(lent)); return; }
   if (tab !== 'tasks') return;
 
-  nowCard(s);
   const list = $('list');
-  if (!s) {
-    list.replaceChildren(el('p', { class: 'empty' }, online ? 'Loading…' : 'Can’t reach Timeslice. Is Tailscale on?'));
-  } else if (text) {
-    const found = matches(s, text);
-    const exact = found.some(t => t.name.toLowerCase() === text.toLowerCase());
-    list.replaceChildren(...[
-      !exact && tracking ? card([el('button', { class: 'create clip', type: 'button', onclick: () => createFrom(text) }, `Add “${text}”`)]) : null,
-      card(found.map(t => row(s, t)))].filter(Boolean));
-  } else {
-    const active = s.tasks.filter(t => !t.archived && (scope === 'all' || !t.quiet || t.uid === s.current));
-    const archived = s.tasks.filter(t => t.archived);
-    list.replaceChildren(...[
-      card(active.map(t => row(s, t))) ?? el('p', { class: 'empty' }, 'No tasks yet. Add one below.'),
-      scope === 'all' && archived.length ? el('button', { class: 'fold', type: 'button', 'aria-expanded': String(showArchived),
-        onclick: () => { showArchived = !showArchived; render(); } }, `${showArchived ? '▾' : '▸'} Archived (${archived.length})`) : null,
-      scope === 'all' && showArchived ? card(archived.map(t => row(s, t))) : null].filter(Boolean));
-  }
+  $('now').hidden = !s || Boolean(text) || !s.tasks.length;
+  if (!s) return list.replaceChildren(el('p', { class: 'empty' }, online ? 'Loading…' : 'Can’t reach Timeslice. Is Tailscale on?'));
+  nowCard(s);
+  const mine = listed(s), archived = s.tasks.filter(t => t.archived), typed = parse(text);
+  const found = text ? search(text, mine, s.groups) : mine.filter(t => scope === 'all' || !t.quiet);
+  const put = text ? rank(typed.name, archived) : archived;
+  const fresh = typed.name && !found.some(t => t.name.toLowerCase() === typed.name.toLowerCase());
+  list.replaceChildren(...[
+    !s.tasks.length ? el('div', { class: 'card none' }, el('b', {}, 'No tasks yet'), el('small', {}, 'Add one below.')) : null,
+    text && fresh && tracking ? el('button', { class: 'card create', type: 'button', onclick: () => createFrom(text) }, el('span', { class: 'plus', icon: 'create' }),
+      el('span', { class: 'names' }, el('span', { class: 'clip' }, `Create “${typed.name}”`), el('small', {}, typed.token == null ? 'in Inbox' : `in ${typed.token}`))) : null,
+    ...found.map(t => row(s, t)),
+    put.length ? el('button', { class: 'fold', type: 'button', 'aria-expanded': String(showArchived), onclick: () => { showArchived = !showArchived; render(); } },
+      el('span', { icon: showArchived ? 'chevron' : 'right' }), `Archived (${put.length})`) : null,
+    put.length && showArchived ? el('div', { class: 'card stored' }, ...put.map(t => el('div', {}, el('span', { class: 'dot', color: t.color }), el('span', { class: 'clip' }, t.name),
+      el('span', { class: 'gap' }), el('time', {}, compact(t.total)),
+      tracking ? el('button', { type: 'button', icon: 'undo', 'aria-label': `Unarchive ${t.name}`, onclick: () => tap('unarchive', { task: t.uid }) }) : null))) : null,
+  ].filter(Boolean));
 }
 
-// ---- Sheets
+// ---- Settings that only make sense here: the server signs in to Google, not the phone
 
-let sheetContent = null;
-function sheet(content) {
-  sheetContent = content;
-  $('sheet').replaceChildren(...content());
-  if (!$('sheet').open) $('sheet').showModal();
-}
-const shut = () => $('sheet').close();
-$('sheet').addEventListener('click', e => { if (e.target === $('sheet')) shut(); });
-
-function taskSheet(uid) {
-  const s = view(), task = s?.tasks.find(t => t.uid === uid);
-  if (!task) return [el('p', {}, 'This task is gone.')];
-  const act = (label, run) => el('button', { class: 'act', type: 'button', onclick: () => { shut(); run(); } }, label);
-  const name = el('input', { value: task.name, 'aria-label': 'Name', maxlength: 200 });
-  return [
-    el('h2', { tabindex: -1, autofocus: true }, task.name),   // or the rename field takes focus and the keyboard covers the sheet
-    el('dl', {}, el('dt', {}, 'Project'), el('dd', {}, task.project ?? 'Inbox'),
-      el('dt', {}, 'Today'), el('dd', {}, compact(task.today)),
-      el('dt', {}, 'All time'), el('dd', {}, compact(task.total))),
-    el('form', { onsubmit: e => {
-      e.preventDefault();
-      const next = name.value.trim();
-      shut();
-      if (next && next !== task.name) tap('rename', { task: uid, name: next });
-    } }, name),
-    el('div', { class: 'card' },
-      ...(task.archived ? [act('Unarchive', () => tap('unarchive', { task: uid }))] : [
-        task.finished ? act('Reopen', () => tap('unfinish', { task: uid })) : act('Mark finished', () => tap('finish', { task: uid })),
-        act('Archive', () => tap('archive', { task: uid }))]),
-      act('Close', () => {})),
-  ];
-}
-
-function settingsPage() {
-  const sync = server?.sync;
-  const status = !sync ? 'not connected yet' : !sync.signedIn ? 'signed out' : sync.error
-    ?? (sync.last ? `synced ${compact(clock() - sync.last)} ago` : 'starting');
-  const parts = [
-    el('dl', {}, el('dt', {}, 'This device'), el('dd', {}, server?.device ?? 'iphone-cloud'),
-      el('dt', {}, 'Google Drive'), el('dd', { class: sync?.error || (sync && !sync.signedIn) ? 'bad' : '' }, status),
-      el('dt', {}, 'Waiting to send'), el('dd', {}, String(taps.length)),
-      el('dt', {}, 'Version'), el('dd', {}, VERSION.slice(0, 12))),
-  ];
-  if (sync && !sync.signedIn) {
-    const note = el('p', { role: 'status' });
+let signIn = null;      // what the sign-in steps have to say, kept across redraws
+function syncSections(s) {
+  const sync = s.sync, rows = [];
+  const attempt = async run => { try { await run(); signIn = { ...signIn, error: null }; } catch (e) { signIn = { ...signIn, error: e instanceof Refused ? e.message : 'Can’t reach the server' }; } render(); };
+  if (sync.signedIn) rows.push(
+    line('Google', el('span', { class: 'signed' }, el('span', { class: 'glyph', icon: 'done' }), 'Signed in')),
+    act('Sync now', syncNow, { icon: 'sync' }),
+    act('Sign out', () => ask({ title: 'Sign out of Google?', message: 'Signing in again needs a Mac or PC browser.', action: 'Sign out', danger: true,
+      run: () => attempt(async () => accept(await call('google/signout', {}))) }), { danger: true }));
+  else {
     const address = el('input', { placeholder: 'http://127.0.0.1:53682/?…', 'aria-label': 'Address Google sent you to', autocapitalize: 'none', autocorrect: 'off' });
-    const attempt = async run => { try { await run(); } catch (e) { note.className = 'bad'; note.textContent = e instanceof Refused ? e.message : 'Can’t reach the server'; } };
-    const link = el('p');
-    parts.push(el('h3', {}, 'Connect Google Drive (easiest on a Mac)'),
-      el('p', {}, '1. Get the link, open it and allow access. The last page won’t load. That is expected.'),
-      el('div', { class: 'card' }, el('button', { class: 'act', type: 'button', onclick: () => attempt(async () => {
-        const { url } = await call('google/begin', {});
-        link.replaceChildren(el('a', { href: url, target: '_blank', rel: 'noopener' }, 'Open Google sign-in'));
-      }) }, 'Get sign-in link')), link,
-      el('p', {}, '2. Copy that page’s address and paste it here.'), address,
-      el('div', { class: 'card' }, el('button', { class: 'act', type: 'button', onclick: () => attempt(async () => {
-        await accept(await call('google/finish', { address: address.value }));
-        show('settings');
-      }) }, 'Finish')), note);
+    rows.push(signIn?.url ? el('a', { class: 'line act', href: signIn.url, target: '_blank', rel: 'noopener' }, 'Open Google sign-in')
+      : act('Sign in with Google', () => attempt(async () => { signIn = { url: (await call('google/begin', {})).url }; })));
+    if (signIn?.url) rows.push(el('div', { class: 'line' }, address), act('Finish', () => attempt(async () => { await accept(await call('google/finish', { address: address.value })); signIn = null; })));
   }
-  if (!installed) parts.push(el('h3', {}, 'On your iPhone'),
-    el('p', {}, 'In Safari, tap Share, then Add to Home Screen. Open it from that icon to track time.'));
-  const actions = [];
-  if (sync?.signedIn) actions.push(el('button', { class: 'act', type: 'button', onclick: async () => {
-    await call('sync', {}).catch(() => {});
-    setTimeout(async () => { await refresh(); if (tab === 'settings') show('settings'); }, 3000);
-  } }, 'Sync now'));
-  if (tracking && !installed) actions.push(el('button', { class: 'act', type: 'button', onclick: async () => {
-    tracking = false; await keep('tracking', false); show('settings');
-  } }, 'Make this browser view only'));
-  if (actions.length) parts.push(el('h3', {}), el('div', { class: 'card' }, ...actions));
+  const error = signIn?.error ?? sync.error;
+  if (error) rows.push(el('p', { class: 'line bad' }, error));
+  const parts = [group('Sync', ['Sync is off until you sign in. Data goes to your own Google Drive (appDataFolder scope), so Timeslice only ever sees files it created.',
+    sync.signedIn ? null : 'Easiest on a Mac or PC: open the link and allow access. The last page won’t load. Copy its address and paste it here.',
+    `Version ${VERSION.slice(0, 7)}`], ...rows)];
+  if (!installed) parts.push(group('This browser', 'On your iPhone: in Safari, tap Share, then Add to Home Screen, and open Timeslice from that icon.',
+    tracking ? act('Make this browser view only', async () => { tracking = false; await keep('tracking', false); render(); }) : line('View only')));
   return parts;
+}
+async function syncNow() {
+  await call('sync', {}).catch(() => {});
+  await new Promise(done => setTimeout(done, 2500));
+  await refresh();
 }
 
 // ---- Wiring
 
-$('scope-today').onclick = () => { scope = 'today'; render(); };
-$('scope-all').onclick = () => { scope = 'all'; render(); };
+$('scope-now').onchange = e => { scope = e.target.value; e.target.blur(); render(); };
 $('query').oninput = render;
-$('clear').onclick = () => { $('query').value = ''; render(); };
+$('clear').onclick = clearSearch;
 $('search').onsubmit = e => {
   e.preventDefault();
   const text = $('query').value.trim(), s = view();
   if (!text || !s || !tracking) return;
-  const first = matches(s, text).find(t => !t.archived && !t.finished);
+  const first = search(text, listed(s), s.groups)[0];
   if (!first) return createFrom(text);
-  $('query').value = '';
-  $('query').blur();
-  if (s.running?.task === first.uid) render(); else tap('start', { task: first.uid });
+  clearSearch();
+  toggle(first.uid);
 };
+pullable(syncNow);
 
-setInterval(() => { if (!document.hidden) for (const draw of ticking) draw(); }, 250);
+// 30 a second, as the installed app's clock, and only while there is one to see.
+let drawn = 0;
+(function tick(at = 0) {
+  if (ticking.length && tab === 'tasks' && at - drawn > 30) { drawn = at; for (const draw of ticking) draw(); }
+  requestAnimationFrame(tick);
+})();
 setInterval(() => { if (!document.hidden) refresh(); }, 10000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); refresh(); registration?.update().catch(() => {}); } });
 addEventListener('online', refresh);
@@ -420,7 +425,7 @@ if ('serviceWorker' in navigator) {
   const controlled = Boolean(navigator.serviceWorker.controller);
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     // A new build has taken over. Taps are already saved, so reloading loses nothing but half-typed text.
-    if (controlled && !$('query').value && !$('sheet').open) location.reload();
+    if (controlled && !$('query').value && !sheetOpen() && !typing(document.body)) location.reload();
   });
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { registration = r; r.update().catch(() => {}); }).catch(() => {});
 }

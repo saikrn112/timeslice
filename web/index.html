@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-title" content="Timeslice">
 <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
@@ -16,31 +16,31 @@
 <body>
 <header>
   <h1 id="heading">Timeslice</h1>
-  <div id="scope" class="scope" role="group" aria-label="Show">
-    <button id="scope-today" type="button">Today</button>
-    <button id="scope-all" type="button">All Time</button>
-  </div>
+  <label id="scope" class="scope"><span id="scope-name">Today</span>
+    <select id="scope-now" aria-label="Scope"><option value="today">Today</option><option value="all">All Time</option></select>
+  </label>
 </header>
 <p id="banner" role="status" hidden></p>
 <main>
   <div id="tasks">
-    <section id="now" class="card" aria-label="Current task"></section>
+    <section id="now" aria-label="Current task"></section>
     <div id="list"></div>
   </div>
   <div id="metrics" hidden></div>
+  <div id="feedback" hidden></div>
   <div id="settings" hidden></div>
 </main>
 <footer id="dock">
 <form id="search">
+  <svg class="lens" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
   <input id="query" type="text" placeholder="Search or add a task" aria-label="Search or add a task"
          autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="go">
   <button id="clear" type="button" class="icon" aria-label="Clear" hidden>
-    <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>
+    <svg viewBox="0 0 24 24"><circle class="solid" cx="12" cy="12" r="9"/><path class="cross" d="M9 9l6 6M15 9l-6 6"/></svg>
   </button>
 </form>
 <nav id="tabs" aria-label="Pages"></nav>
 </footer>
-<dialog id="sheet"></dialog>
 <script src="app.js" type="module"></script>
 </body>
 </html>

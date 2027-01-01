@@ -94,6 +94,7 @@ final class SyncLoop: @unchecked Sendable {
             try timer.merge(remote)
         }
         merged = seen
+        timer.transferShots(transport)
 
         var markers: [RunningMarker] = []
         var observedAt: [String: Date] = [:]
